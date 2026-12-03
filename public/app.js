@@ -1,5 +1,6 @@
 import {
   apiRequest,
+  createEl,
   createForgotPasswordController,
   createImageUploader,
   fetchCurrentUser,
@@ -9,6 +10,7 @@ import {
   logoutUser,
   populateSelectOptions,
   registerUser,
+  safeHexColor,
 } from './shared.js';
 
 const grid = document.getElementById('listings-grid');
@@ -189,52 +191,31 @@ function renderListings(listings) {
   emptyState.classList.add('hidden');
 
   for (const item of listings) {
-    const card = document.createElement('article');
-    card.className = 'card';
+    const card = createEl('article', 'card');
     card.tabIndex = 0;
 
     const isFav = state.favorites.has(item.id);
     const images = Array.isArray(item.images) ? item.images : [];
-    card.innerHTML = `
-      <div class="card-thumb" style="background:${item.color || '#e2e8f0'}">
-        ${item.badge ? `<span class="badge">${item.badge}</span>` : '<span></span>'}
-        <button type="button" class="fav-btn ${isFav ? 'active' : ''}" aria-label="Save ad">
-          ${isFav ? '♥' : '♡'}
-        </button>
-        <span class="card-thumb-label">${item.category}</span>
-      </div>
-      <div class="card-body">
-        <p class="card-price">${formatPrice(item.price)}</p>
-        <h3 class="card-title"></h3>
-        <div class="card-meta">
-          <span class="card-location"></span>
-          <span>${item.postedAt}</span>
-        </div>
-      </div>
-    `;
 
-    const thumbEl = card.querySelector('.card-thumb');
+    const thumbEl = createEl('div', 'card-thumb');
+    thumbEl.style.background = safeHexColor(item.color);
+
     if (images.length > 0) {
-      const img = document.createElement('img');
-      img.className = 'card-thumb-img';
+      const img = createEl('img', 'card-thumb-img');
       img.src = images[0];
       img.alt = item.title;
-      thumbEl.prepend(img);
-      const label = thumbEl.querySelector('.card-thumb-label');
-      if (label) label.remove();
-
-      if (images.length > 1) {
-        const countBadge = document.createElement('span');
-        countBadge.className = 'photo-count-badge';
-        countBadge.textContent = `${images.length} photos`;
-        thumbEl.appendChild(countBadge);
-      }
+      thumbEl.appendChild(img);
     }
 
-    card.querySelector('.card-title').textContent = item.title;
-    card.querySelector('.card-location').textContent = item.location;
+    if (item.badge) {
+      thumbEl.appendChild(createEl('span', 'badge', item.badge));
+    } else {
+      thumbEl.appendChild(createEl('span'));
+    }
 
-    const favBtn = card.querySelector('.fav-btn');
+    const favBtn = createEl('button', `fav-btn ${isFav ? 'active' : ''}`, isFav ? '♥' : '♡');
+    favBtn.type = 'button';
+    favBtn.setAttribute('aria-label', 'Save ad');
     favBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       if (state.favorites.has(item.id)) {
@@ -244,7 +225,24 @@ function renderListings(listings) {
       }
       renderListings(listings);
     });
+    thumbEl.appendChild(favBtn);
 
+    if (images.length === 0) {
+      thumbEl.appendChild(createEl('span', 'card-thumb-label', item.category));
+    } else if (images.length > 1) {
+      thumbEl.appendChild(createEl('span', 'photo-count-badge', `${images.length} photos`));
+    }
+
+    const bodyEl = createEl('div', 'card-body');
+    bodyEl.appendChild(createEl('p', 'card-price', formatPrice(item.price)));
+    bodyEl.appendChild(createEl('h3', 'card-title', item.title));
+
+    const metaEl = createEl('div', 'card-meta');
+    metaEl.appendChild(createEl('span', 'card-location', item.location));
+    metaEl.appendChild(createEl('span', '', item.postedAt));
+    bodyEl.appendChild(metaEl);
+
+    card.append(thumbEl, bodyEl);
     card.addEventListener('click', () => openDetail(item));
     grid.appendChild(card);
   }

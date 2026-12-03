@@ -1,9 +1,11 @@
 import {
   apiRequest,
+  createEl,
   fetchCurrentUser,
   formatPrice,
   loginUser,
   logoutUser,
+  safeHexColor,
 } from './shared.js';
 
 const adminUserPill = document.getElementById('admin-user-pill');
@@ -387,57 +389,71 @@ function renderAdminListings() {
 
   for (const item of visible) {
     const images = Array.isArray(item.images) ? item.images : [];
-    const approval = item.approvalStatus;
-    const row = document.createElement('article');
-    row.className = 'my-ad-row';
+    const approval =
+      item.approvalStatus === 'pending' || item.approvalStatus === 'rejected'
+        ? item.approvalStatus
+        : 'approved';
 
-    row.innerHTML = `
-      <div class="my-ad-left">
-        <div class="my-ad-thumb" style="background:${item.color || '#e2e8f0'}"></div>
-        <div class="my-ad-info">
-          <div class="my-ad-top">
-            <span class="status-pill approval-${approval}">${getApprovalLabel(approval)}</span>
-            <span class="badge">${item.category}</span>
-            ${images.length > 0 ? `<span class="results-count">${images.length} ${images.length === 1 ? 'photo' : 'photos'}</span>` : ''}
-          </div>
-          <h3 class="my-ad-title"></h3>
-          <p class="my-ad-meta"></p>
-          <p class="my-ad-desc"></p>
-        </div>
-      </div>
-      <div class="my-ad-actions">
-        ${approval !== 'approved' ? '<button type="button" class="btn-approve btn-small" data-action="approve">Approve</button>' : ''}
-        ${approval !== 'rejected' ? '<button type="button" class="btn-secondary btn-small" data-action="reject">Reject</button>' : ''}
-        <button type="button" class="btn-danger btn-small" data-action="delete">Delete</button>
-      </div>
-    `;
+    const row = createEl('article', 'my-ad-row');
+    const left = createEl('div', 'my-ad-left');
 
+    const thumb = createEl('div', 'my-ad-thumb');
+    thumb.style.background = safeHexColor(item.color);
     if (images.length > 0) {
       const thumbImg = document.createElement('img');
       thumbImg.src = images[0];
       thumbImg.alt = item.title;
-      row.querySelector('.my-ad-thumb').appendChild(thumbImg);
+      thumb.appendChild(thumbImg);
     } else {
-      row.querySelector('.my-ad-thumb').textContent = item.category[0] || 'A';
+      thumb.textContent = (item.category || 'A')[0];
     }
 
-    row.querySelector('.my-ad-title').textContent = `${item.title} — ${formatPrice(item.price)}`;
+    const info = createEl('div', 'my-ad-info');
+    const top = createEl('div', 'my-ad-top');
+    top.appendChild(createEl('span', `status-pill approval-${approval}`, getApprovalLabel(approval)));
+    top.appendChild(createEl('span', 'badge', item.category));
+    if (images.length > 0) {
+      top.appendChild(
+        createEl(
+          'span',
+          'results-count',
+          `${images.length} ${images.length === 1 ? 'photo' : 'photos'}`,
+        ),
+      );
+    }
+
     const sellerText = [item.sellerName, item.sellerPhone].filter(Boolean).join(' • ');
-    row.querySelector('.my-ad-meta').textContent =
-      `${item.location} • ${item.condition || 'Used'} • Seller: ${sellerText || 'User'} • ${item.postedAt}`;
-    row.querySelector('.my-ad-desc').textContent = item.description || '';
+    info.appendChild(top);
+    info.appendChild(createEl('h3', 'my-ad-title', `${item.title} — ${formatPrice(item.price)}`));
+    info.appendChild(
+      createEl(
+        'p',
+        'my-ad-meta',
+        `${item.location} • ${item.condition || 'Used'} • Seller: ${sellerText || 'User'} • ${item.postedAt}`,
+      ),
+    );
+    info.appendChild(createEl('p', 'my-ad-desc', item.description || ''));
+    left.append(thumb, info);
 
-    const approveBtn = row.querySelector('[data-action="approve"]');
-    if (approveBtn) {
+    const actions = createEl('div', 'my-ad-actions');
+    if (approval !== 'approved') {
+      const approveBtn = createEl('button', 'btn-approve btn-small', 'Approve');
+      approveBtn.type = 'button';
       approveBtn.addEventListener('click', () => updateApproval(item.id, 'approved'));
+      actions.appendChild(approveBtn);
     }
-
-    const rejectBtn = row.querySelector('[data-action="reject"]');
-    if (rejectBtn) {
+    if (approval !== 'rejected') {
+      const rejectBtn = createEl('button', 'btn-secondary btn-small', 'Reject');
+      rejectBtn.type = 'button';
       rejectBtn.addEventListener('click', () => updateApproval(item.id, 'rejected'));
+      actions.appendChild(rejectBtn);
     }
+    const deleteBtn = createEl('button', 'btn-danger btn-small', 'Delete');
+    deleteBtn.type = 'button';
+    deleteBtn.addEventListener('click', () => deleteListing(item.id));
+    actions.appendChild(deleteBtn);
 
-    row.querySelector('[data-action="delete"]').addEventListener('click', () => deleteListing(item.id));
+    row.append(left, actions);
     adminAdsList.appendChild(row);
   }
 }

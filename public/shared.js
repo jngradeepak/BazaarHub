@@ -21,6 +21,18 @@ export function formatPrice(amount) {
   return `₹ ${Number(amount).toLocaleString('en-IN')}`;
 }
 
+export function safeHexColor(color, fallback = '#e2e8f0') {
+  const value = String(color || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
+
+export function createEl(tag, className = '', textContent = null) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (textContent !== null) el.textContent = String(textContent);
+  return el;
+}
+
 export async function apiRequest(url, options = {}) {
   const response = await fetch(url, {
     credentials: 'same-origin',

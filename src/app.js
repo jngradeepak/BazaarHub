@@ -26,14 +26,27 @@ import { getCategoryColor } from './listings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
-const DEFAULT_DB_PATH = process.env.DB_PATH || path.resolve(__dirname, '..', 'data', 'bazaarhub.db');
+const DEFAULT_DB_PATH = path.resolve(__dirname, '..', 'data', 'bazaarhub.db');
 const LEGACY_DATA_PATH = path.resolve(__dirname, '..', 'data', 'listings.json');
 const LEGACY_USERS_PATH = path.resolve(__dirname, '..', 'data', 'users.json');
 const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'data', 'uploads');
 
 const MAX_IMAGES_PER_LISTING = 6;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_AUTH_BODY_BYTES = 64 * 1024;
 const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024;
+
+const DEFAULT_SUPERADMIN_EMAIL = 'superadmin@bazaarhub.com';
+const DEFAULT_SUPERADMIN_PASSWORD = 'SuperAdmin@123';
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+};
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -64,19 +77,26 @@ function safeStringEqual(a, b) {
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     ...extraHeaders,
   });
   res.end(JSON.stringify(payload));
 }
 
-async function readJsonBody(req) {
+function sendJsonBodyError(res, err) {
+  sendJson(res, err?.status === 413 ? 413 : 400, {
+    error: err?.status === 413 ? err.message : 'Invalid JSON payload.',
+  });
+}
+
+async function readJsonBody(req, maxBytes = MAX_AUTH_BODY_BYTES) {
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     totalBytes += buf.length;
-    if (totalBytes > MAX_JSON_BODY_BYTES) {
+    if (totalBytes > maxBytes) {
       const err = new Error('Payload too large.');
       err.status = 413;
       throw err;
@@ -85,6 +105,59 @@ async function readJsonBody(req) {
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? JSON.parse(raw) : {};
+}
+
+function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20 } = {}) {
+  const buckets = new Map();
+  return {
+    check(key) {
+      const now = Date.now();
+      if (buckets.size > 1000) {
+        for (const [bucketKey, entry] of buckets) {
+          if (now > entry.resetAt) buckets.delete(bucketKey);
+        }
+      }
+      let entry = buckets.get(key);
+      if (!entry || now > entry.resetAt) {
+        entry = { count: 0, resetAt: now + windowMs };
+        buckets.set(key, entry);
+      }
+      entry.count += 1;
+      if (entry.count > max) {
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+        };
+      }
+      return { allowed: true, retryAfterSeconds: 0 };
+    },
+  };
+}
+
+function getClientIp(req, trustProxy) {
+  if (trustProxy) {
+    const forwarded = String(req.headers?.['x-forwarded-for'] || '');
+    const firstIp = forwarded.split(',')[0].trim();
+    if (firstIp) return firstIp;
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+async function cleanupOrphanUploads(candidateUrls, uploadsDir, dbStore) {
+  if (!uploadsDir || !Array.isArray(candidateUrls) || candidateUrls.length === 0) return;
+  const resolvedRoot = path.resolve(uploadsDir);
+  for (const rawUrl of candidateUrls) {
+    const match = String(rawUrl || '').match(/^\/uploads\/([a-zA-Z0-9._-]+)$/);
+    if (!match) continue;
+    if (dbStore.isUploadReferenced(rawUrl)) continue;
+    const filePath = path.resolve(resolvedRoot, match[1]);
+    if (!filePath.startsWith(`${resolvedRoot}${path.sep}`)) continue;
+    await fs.unlink(filePath).catch((err) => {
+      if (err.code !== 'ENOENT') {
+        console.error(`Failed to remove orphan upload ${filePath}:`, err);
+      }
+    });
+  }
 }
 
 async function serveFileFromDir(res, rootDir, relativePath) {
@@ -98,7 +171,10 @@ async function serveFileFromDir(res, rootDir, relativePath) {
   try {
     const content = await fs.readFile(resolvedPath);
     const ext = path.extname(resolvedPath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    });
     res.end(content);
   } catch (err) {
     if (err.code === 'ENOENT') {
@@ -222,19 +298,49 @@ export function createApp(
     onPasswordResetCode = null,
     exposeResetCode,
     resetCodeTtlMs = RESET_CODE_TTL_MS,
+    cookieSecure,
+    trustProxy = process.env.TRUST_PROXY === 'true',
+    rateLimit = {},
   } = {},
 ) {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const resolvedSuperadminEmail = String(
+    superadmin.email || process.env.SUPERADMIN_EMAIL || (isProduction ? '' : DEFAULT_SUPERADMIN_EMAIL),
+  )
+    .trim()
+    .toLowerCase();
+  const resolvedSuperadminPassword = String(
+    superadmin.password ||
+      process.env.SUPERADMIN_PASSWORD ||
+      (isProduction ? '' : DEFAULT_SUPERADMIN_PASSWORD),
+  );
+
+  if (isProduction) {
+    if (!isValidEmail(resolvedSuperadminEmail)) {
+      throw new Error('SUPERADMIN_EMAIL must be configured with a valid email in production.');
+    }
+    if (
+      resolvedSuperadminPassword.length < 10 ||
+      resolvedSuperadminPassword === DEFAULT_SUPERADMIN_PASSWORD
+    ) {
+      throw new Error(
+        'SUPERADMIN_PASSWORD must be configured with a strong non-default password (at least 10 characters) in production.',
+      );
+    }
+  }
+
   const shouldExposeResetCode =
     exposeResetCode !== undefined
       ? Boolean(exposeResetCode)
-      : process.env.NODE_ENV !== 'production' && typeof onPasswordResetCode !== 'function';
+      : !isProduction && typeof onPasswordResetCode !== 'function';
+  const defaultDbPath = process.env.DB_PATH || DEFAULT_DB_PATH;
   const resolvedDbPath =
     dbPath !== undefined
       ? dbPath || ':memory:'
       : storagePath === null
         ? ':memory:'
-        : storagePath || DEFAULT_DB_PATH;
-  const isDefaultDb = resolvedDbPath === DEFAULT_DB_PATH;
+        : storagePath || defaultDbPath;
+  const isDefaultDb = resolvedDbPath === defaultDbPath;
   const resolvedUploadsDir =
     uploadsDir !== undefined ? uploadsDir : isDefaultDb ? DEFAULT_UPLOADS_DIR : null;
 
@@ -248,15 +354,59 @@ export function createApp(
   const superadminAccount = {
     id: 'superadmin',
     name: String(superadmin.name || process.env.SUPERADMIN_NAME || 'Super Admin').trim(),
-    email: String(superadmin.email || process.env.SUPERADMIN_EMAIL || 'superadmin@bazaarhub.com')
-      .trim()
-      .toLowerCase(),
-    password: String(superadmin.password || process.env.SUPERADMIN_PASSWORD || 'SuperAdmin@123'),
+    email: resolvedSuperadminEmail,
+    password: resolvedSuperadminPassword,
     phone: '',
     city: 'India',
     role: 'superadmin',
     createdAt: null,
   };
+
+  const rateLimitWindowMs = rateLimit && rateLimit.windowMs ? Number(rateLimit.windowMs) : 15 * 60 * 1000;
+  const rateLimiters =
+    rateLimit === false
+      ? null
+      : {
+          login: createRateLimiter({ windowMs: rateLimitWindowMs, max: rateLimit.loginMax || 20 }),
+          register: createRateLimiter({
+            windowMs: rateLimitWindowMs,
+            max: rateLimit.registerMax || 10,
+          }),
+          forgot: createRateLimiter({ windowMs: rateLimitWindowMs, max: rateLimit.forgotMax || 5 }),
+          reset: createRateLimiter({ windowMs: rateLimitWindowMs, max: rateLimit.resetMax || 10 }),
+        };
+
+  function enforceRateLimit(limiterName, req, res) {
+    if (!rateLimiters) return true;
+    const limiter = rateLimiters[limiterName];
+    if (!limiter) return true;
+    const result = limiter.check(getClientIp(req, trustProxy));
+    if (!result.allowed) {
+      sendJson(
+        res,
+        429,
+        { error: 'Too many requests. Please try again later.' },
+        { 'Retry-After': String(result.retryAfterSeconds) },
+      );
+      return false;
+    }
+    return true;
+  }
+
+  function isSecureCookie(req) {
+    if (cookieSecure !== undefined) return Boolean(cookieSecure);
+    if (process.env.COOKIE_SECURE === 'true') return true;
+    if (process.env.COOKIE_SECURE === 'false') return false;
+    if (req.socket?.encrypted) return true;
+    if (trustProxy) {
+      const proto = String(req.headers?.['x-forwarded-proto'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (proto === 'https') return true;
+    }
+    return isProduction;
+  }
 
   function extractSessionToken(req) {
     const cookies = parseCookies(req.headers?.cookie || '');
@@ -293,7 +443,7 @@ export function createApp(
     return user;
   }
 
-  async function handleRequest(req, res) {
+  async function routeRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost');
 
     if (url.pathname === '/health' && req.method === 'GET') {
@@ -302,6 +452,7 @@ export function createApp(
     }
 
     if (url.pathname === '/api/auth/register' && req.method === 'POST') {
+      if (!enforceRateLimit('register', req, res)) return;
       try {
         const body = await readJsonBody(req);
         const { error, data } = validateRegistration(body);
@@ -329,13 +480,14 @@ export function createApp(
         });
 
         sendJson(res, 201, { user: sanitizeUser(newUser) });
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON payload.' });
+      } catch (err) {
+        sendJsonBodyError(res, err);
       }
       return;
     }
 
     if (url.pathname === '/api/auth/login' && req.method === 'POST') {
+      if (!enforceRateLimit('login', req, res)) return;
       try {
         const body = await readJsonBody(req);
         const email = String(body.email || '').trim().toLowerCase();
@@ -346,6 +498,8 @@ export function createApp(
           return;
         }
 
+        const secure = isSecureCookie(req);
+
         if (
           email === superadminAccount.email &&
           safeStringEqual(password, superadminAccount.password)
@@ -355,7 +509,7 @@ export function createApp(
             res,
             200,
             { user: sanitizeUser(superadminAccount) },
-            { 'Set-Cookie': buildSessionCookie(token) },
+            { 'Set-Cookie': buildSessionCookie(token, { secure }) },
           );
           return;
         }
@@ -371,10 +525,10 @@ export function createApp(
           res,
           200,
           { user: sanitizeUser(user) },
-          { 'Set-Cookie': buildSessionCookie(token) },
+          { 'Set-Cookie': buildSessionCookie(token, { secure }) },
         );
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON payload.' });
+      } catch (err) {
+        sendJsonBodyError(res, err);
       }
       return;
     }
@@ -382,11 +536,17 @@ export function createApp(
     if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
       const token = extractSessionToken(req);
       sessionStore.destroy(token);
-      sendJson(res, 200, { ok: true }, { 'Set-Cookie': buildClearSessionCookie() });
+      sendJson(
+        res,
+        200,
+        { ok: true },
+        { 'Set-Cookie': buildClearSessionCookie({ secure: isSecureCookie(req) }) },
+      );
       return;
     }
 
     if (url.pathname === '/api/auth/forgot-password' && req.method === 'POST') {
+      if (!enforceRateLimit('forgot', req, res)) return;
       try {
         const body = await readJsonBody(req);
         const email = normalizeEmail(body.email);
@@ -439,6 +599,7 @@ export function createApp(
     }
 
     if (url.pathname === '/api/auth/reset-password' && req.method === 'POST') {
+      if (!enforceRateLimit('reset', req, res)) return;
       try {
         const body = await readJsonBody(req);
         const email = normalizeEmail(body.email);
@@ -566,8 +727,8 @@ export function createApp(
         }
 
         sendJson(res, 200, { user: sanitizeUser(updatedUser) });
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON payload.' });
+      } catch (err) {
+        sendJsonBodyError(res, err);
       }
       return;
     }
@@ -819,6 +980,7 @@ export function createApp(
 
       if (req.method === 'DELETE') {
         const removed = dbStore.deleteListing(listingId);
+        await cleanupOrphanUploads(removed?.images, resolvedUploadsDir, dbStore);
         sendJson(res, 200, { deleted: removed });
         return;
       }
@@ -832,7 +994,7 @@ export function createApp(
       }
 
       try {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
         const { error, updates } = validateListingFields(body);
         if (error) {
           sendJson(res, 400, { error });
@@ -896,7 +1058,7 @@ export function createApp(
         }
 
         try {
-          const body = await readJsonBody(req);
+          const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
           const { error, updates } = validateListingFields(body, { partial: true });
           if (error) {
             sendJson(res, 400, { error });
@@ -922,9 +1084,13 @@ export function createApp(
           }
 
           const updated = dbStore.updateListing(listingId, updates);
+          if (images !== undefined && Array.isArray(existing.images)) {
+            const removedImages = existing.images.filter((img) => !updated.images.includes(img));
+            await cleanupOrphanUploads(removedImages, resolvedUploadsDir, dbStore);
+          }
           sendJson(res, 200, { listing: updated });
         } catch (err) {
-          sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
+          sendJsonBodyError(res, err);
         }
         return;
       }
@@ -941,6 +1107,7 @@ export function createApp(
         }
 
         const removed = dbStore.deleteListing(listingId);
+        await cleanupOrphanUploads(removed?.images, resolvedUploadsDir, dbStore);
         sendJson(res, 200, { deleted: removed });
         return;
       }
@@ -962,6 +1129,19 @@ export function createApp(
     }
 
     sendJson(res, 405, { error: 'Method Not Allowed' });
+  }
+
+  async function handleRequest(req, res) {
+    try {
+      await routeRequest(req, res);
+    } catch (err) {
+      console.error('Unhandled request error:', err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: 'Internal Server Error' });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
   }
 
   handleRequest.close = () => dbStore.close();

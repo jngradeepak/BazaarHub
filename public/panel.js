@@ -1,5 +1,6 @@
 import {
   apiRequest,
+  createEl,
   createForgotPasswordController,
   createImageUploader,
   fetchCurrentUser,
@@ -9,6 +10,7 @@ import {
   logoutUser,
   populateSelectOptions,
   registerUser,
+  safeHexColor,
   updateProfile,
 } from './shared.js';
 
@@ -185,8 +187,10 @@ function renderMyListings() {
   myAdsEmpty.classList.add('hidden');
 
   for (const item of myListings) {
-    const status = item.status || 'active';
-    const approval = (item.approvalStatus || 'approved').toLowerCase();
+    const status = (item.status || 'active').toLowerCase() === 'sold' ? 'sold' : 'active';
+    const rawApproval = (item.approvalStatus || 'approved').toLowerCase();
+    const approval =
+      rawApproval === 'pending' || rawApproval === 'rejected' ? rawApproval : 'approved';
     const approvalLabel =
       approval === 'pending'
         ? 'Pending Approval'
@@ -194,48 +198,66 @@ function renderMyListings() {
           ? 'Rejected'
           : 'Approved';
     const images = Array.isArray(item.images) ? item.images : [];
-    const row = document.createElement('article');
-    row.className = 'my-ad-row';
 
-    row.innerHTML = `
-      <div class="my-ad-left">
-        <div class="my-ad-thumb" style="background:${item.color || '#e2e8f0'}"></div>
-        <div class="my-ad-info">
-          <div class="my-ad-top">
-            <span class="status-pill approval-${approval}">${approvalLabel}</span>
-            <span class="status-pill ${status}">${status}</span>
-            <span class="badge">${item.category}</span>
-            ${images.length > 0 ? `<span class="results-count">${images.length} ${images.length === 1 ? 'photo' : 'photos'}</span>` : ''}
-          </div>
-          <h3 class="my-ad-title"></h3>
-          <p class="my-ad-meta"></p>
-        </div>
-      </div>
-      <div class="my-ad-actions">
-        <button type="button" class="btn-secondary btn-small" data-action="edit">Edit</button>
-        <button type="button" class="btn-secondary btn-small" data-action="toggle-status">
-          ${status === 'active' ? 'Mark Sold' : 'Reactivate'}
-        </button>
-        <button type="button" class="btn-danger btn-small" data-action="delete">Delete</button>
-      </div>
-    `;
+    const row = createEl('article', 'my-ad-row');
+    const left = createEl('div', 'my-ad-left');
 
+    const thumb = createEl('div', 'my-ad-thumb');
+    thumb.style.background = safeHexColor(item.color);
     if (images.length > 0) {
       const thumbImg = document.createElement('img');
       thumbImg.src = images[0];
       thumbImg.alt = item.title;
-      row.querySelector('.my-ad-thumb').appendChild(thumbImg);
+      thumb.appendChild(thumbImg);
     } else {
-      row.querySelector('.my-ad-thumb').textContent = item.category[0] || 'A';
+      thumb.textContent = (item.category || 'A')[0];
     }
 
-    row.querySelector('.my-ad-title').textContent = `${item.title} — ${formatPrice(item.price)}`;
-    row.querySelector('.my-ad-meta').textContent = `${item.location} • ${item.condition || 'Used'} • ${item.postedAt}`;
+    const info = createEl('div', 'my-ad-info');
+    const top = createEl('div', 'my-ad-top');
+    top.appendChild(createEl('span', `status-pill approval-${approval}`, approvalLabel));
+    top.appendChild(createEl('span', `status-pill ${status}`, status));
+    top.appendChild(createEl('span', 'badge', item.category));
+    if (images.length > 0) {
+      top.appendChild(
+        createEl(
+          'span',
+          'results-count',
+          `${images.length} ${images.length === 1 ? 'photo' : 'photos'}`,
+        ),
+      );
+    }
 
-    row.querySelector('[data-action="edit"]').addEventListener('click', () => openEditModal(item));
-    row.querySelector('[data-action="toggle-status"]').addEventListener('click', () => toggleAdStatus(item));
-    row.querySelector('[data-action="delete"]').addEventListener('click', () => deleteAd(item.id));
+    info.appendChild(top);
+    info.appendChild(createEl('h3', 'my-ad-title', `${item.title} — ${formatPrice(item.price)}`));
+    info.appendChild(
+      createEl(
+        'p',
+        'my-ad-meta',
+        `${item.location} • ${item.condition || 'Used'} • ${item.postedAt}`,
+      ),
+    );
+    left.append(thumb, info);
 
+    const actions = createEl('div', 'my-ad-actions');
+    const editBtn = createEl('button', 'btn-secondary btn-small', 'Edit');
+    editBtn.type = 'button';
+    editBtn.addEventListener('click', () => openEditModal(item));
+
+    const toggleBtn = createEl(
+      'button',
+      'btn-secondary btn-small',
+      status === 'active' ? 'Mark Sold' : 'Reactivate',
+    );
+    toggleBtn.type = 'button';
+    toggleBtn.addEventListener('click', () => toggleAdStatus(item));
+
+    const deleteBtn = createEl('button', 'btn-danger btn-small', 'Delete');
+    deleteBtn.type = 'button';
+    deleteBtn.addEventListener('click', () => deleteAd(item.id));
+
+    actions.append(editBtn, toggleBtn, deleteBtn);
+    row.append(left, actions);
     myAdsList.appendChild(row);
   }
 }

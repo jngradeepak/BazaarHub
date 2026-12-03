@@ -86,13 +86,15 @@ export function parseCookies(cookieHeader = '') {
   return cookies;
 }
 
-export function buildSessionCookie(token) {
+export function buildSessionCookie(token, { secure = false } = {}) {
   const maxAge = Math.floor(SESSION_TTL_MS / 1000);
-  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`;
+  const secureFlag = secure ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secureFlag}`;
 }
 
-export function buildClearSessionCookie() {
-  return `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`;
+export function buildClearSessionCookie({ secure = false } = {}) {
+  const secureFlag = secure ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag}`;
 }
 
 export function validateRegistration(body) {

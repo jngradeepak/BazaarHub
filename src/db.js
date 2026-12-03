@@ -331,6 +331,9 @@ export function openDatabase(
   const updateUserProfileStmt = db.prepare(
     'UPDATE users SET name = ?, phone = ?, city = ? WHERE id = ?',
   );
+  const syncSellerInfoStmt = db.prepare(
+    'UPDATE listings SET seller_name = ?, seller_phone = ? WHERE owner_id = ?',
+  );
   const updateUserPasswordStmt = db.prepare(
     'UPDATE users SET password_hash = ? WHERE id = ?',
   );
@@ -404,7 +407,10 @@ export function openDatabase(
     },
 
     updateUserProfile(id, { name, phone, city }) {
-      updateUserProfileStmt.run(name, phone, city, id);
+      runInTransaction(db, () => {
+        updateUserProfileStmt.run(name, phone, city, id);
+        syncSellerInfoStmt.run(name, phone, id);
+      });
       return this.findUserById(id);
     },
 
@@ -567,6 +573,14 @@ export function openDatabase(
       if (!existing) return null;
       deleteListingStmt.run(Number(id));
       return existing;
+    },
+
+    isUploadReferenced(uploadUrl) {
+      const token = JSON.stringify(String(uploadUrl || ''));
+      const row = db
+        .prepare('SELECT 1 AS found FROM listings WHERE INSTR(images, ?) > 0 LIMIT 1')
+        .get(token);
+      return Boolean(row);
     },
 
     createSession(userId, ttlMs) {

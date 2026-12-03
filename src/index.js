@@ -1,12 +1,15 @@
+import './env.js';
 import http from 'node:http';
 import { createApp } from './app.js';
+import { createPasswordResetNotifier } from './mailer.js';
 
 const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+const resetNotifier = createPasswordResetNotifier();
+
 const app = createApp([], {
-  exposeResetCode: process.env.NODE_ENV !== 'production',
-  onPasswordResetCode: ({ user, code }) => {
-    console.log(`[Password Reset] ${user.email} -> verification code: ${code}`);
-  },
+  exposeResetCode: !isProduction && !resetNotifier.hasExternalTransport,
+  onPasswordResetCode: (payload) => resetNotifier.send(payload),
 });
 const server = http.createServer(app);
 
@@ -31,5 +34,5 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Server is running at http://localhost:${PORT}`);
+  console.log(`Server is running at http://localhost:${PORT} (mail: ${resetNotifier.mode})`);
 });
