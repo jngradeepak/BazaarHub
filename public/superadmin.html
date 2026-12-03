@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Superadmin Panel — BazaarHub</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner" style="justify-content: space-between;">
+      <a href="/" class="brand" aria-label="BazaarHub Home">
+        <span class="brand-badge">Bazaar</span>
+        <span class="brand-text">Hub</span>
+      </a>
+
+      <div class="nav-actions">
+        <span id="admin-user-pill" class="user-pill hidden"></span>
+        <a href="/" class="btn-panel">Browse Marketplace</a>
+        <button id="admin-logout-btn" type="button" class="btn-secondary btn-small hidden">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="hero-banner" style="padding: 20px 26px;">
+      <div>
+        <p class="hero-eyebrow">Superadmin Panel</p>
+        <h1 style="font-size: 1.45rem;">Approve &amp; Moderate Posts</h1>
+        <p class="hero-subtitle">Posts will appear on the public website only after Superadmin approval.</p>
+      </div>
+      <a href="/" class="btn-primary" style="text-decoration: none;">View Live Website</a>
+    </section>
+
+    <section id="admin-auth-gate" class="auth-gate-wrap hidden">
+      <div class="panel-card auth-gate-card">
+        <h2 style="margin-bottom: 6px;">Superadmin Login</h2>
+        <p id="admin-auth-subtitle" class="profile-sub" style="margin-bottom: 16px;">
+          Please log in with Superadmin credentials to approve posts.
+        </p>
+
+        <form id="admin-login-form" class="form-grid">
+          <label>
+            Email
+            <input name="email" type="email" required />
+          </label>
+          <label>
+            Password
+            <input name="password" type="password" required />
+          </label>
+          <button type="submit" class="btn-primary">Login as Superadmin</button>
+        </form>
+
+        <p id="admin-auth-feedback" class="feedback-msg error hidden"></p>
+      </div>
+    </section>
+
+    <div id="admin-dashboard" class="hidden" style="display: flex; flex-direction: column; gap: 20px;">
+      <section class="stats-row admin-stats-row" aria-label="Moderation statistics">
+        <div class="stat-box">
+          <span id="admin-stat-pending" class="stat-value">0</span>
+          <span class="stat-label">Pending Approval</span>
+        </div>
+        <div class="stat-box">
+          <span id="admin-stat-approved" class="stat-value">0</span>
+          <span class="stat-label">Approved (Live)</span>
+        </div>
+        <div class="stat-box">
+          <span id="admin-stat-rejected" class="stat-value">0</span>
+          <span class="stat-label">Rejected</span>
+        </div>
+        <div class="stat-box">
+          <span id="admin-stat-total" class="stat-value">0</span>
+          <span class="stat-label">Total Posts</span>
+        </div>
+      </section>
+
+      <div class="section-header" style="flex-wrap: wrap; gap: 12px;">
+        <div class="admin-tabs" id="admin-filter-tabs" role="tablist">
+          <button type="button" class="cat-chip active" data-approval="pending">Pending</button>
+          <button type="button" class="cat-chip" data-approval="approved">Approved</button>
+          <button type="button" class="cat-chip" data-approval="rejected">Rejected</button>
+          <button type="button" class="cat-chip" data-approval="all">All Posts</button>
+        </div>
+        <span id="admin-ads-count" class="results-count">0 posts</span>
+      </div>
+
+      <div id="admin-ads-list" class="my-ads-list"></div>
+      <p id="admin-ads-empty" class="empty-state hidden">No posts found in this filter.</p>
+    </div>
+  </main>
+
+  <script type="module" src="/superadmin.js"></script>
+</body>
+</html>

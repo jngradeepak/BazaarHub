@@ -1,0 +1,374 @@
+import {
+  apiRequest,
+  createImageUploader,
+  fetchCurrentUser,
+  formatPrice,
+  loginUser,
+  logoutUser,
+  registerUser,
+  updateProfile,
+} from './shared.js';
+
+const panelUserPill = document.getElementById('panel-user-pill');
+const panelLogoutBtn = document.getElementById('panel-logout-btn');
+const authGate = document.getElementById('auth-gate');
+const panelDashboard = document.getElementById('panel-dashboard');
+
+const panelTabLogin = document.getElementById('panel-tab-login');
+const panelTabRegister = document.getElementById('panel-tab-register');
+const panelLoginForm = document.getElementById('panel-login-form');
+const panelRegisterForm = document.getElementById('panel-register-form');
+const panelAuthFeedback = document.getElementById('panel-auth-feedback');
+
+const profileForm = document.getElementById('profile-form');
+const profileNameInput = document.getElementById('profile-name');
+const profilePhoneInput = document.getElementById('profile-phone');
+const profileCitySelect = document.getElementById('profile-city');
+const profileFeedback = document.getElementById('profile-feedback');
+const createLocationInput = document.getElementById('create-location');
+
+const createAdForm = document.getElementById('create-ad-form');
+const postFeedback = document.getElementById('post-feedback');
+
+const myAdsList = document.getElementById('my-ads-list');
+const myAdsEmpty = document.getElementById('my-ads-empty');
+const myAdsCount = document.getElementById('my-ads-count');
+
+const statTotal = document.getElementById('stat-total');
+const statActive = document.getElementById('stat-active');
+const statSold = document.getElementById('stat-sold');
+
+const editModal = document.getElementById('edit-modal');
+const editForm = document.getElementById('edit-form');
+
+const createUploader = createImageUploader({
+  inputEl: document.getElementById('create-images-input'),
+  previewEl: document.getElementById('create-images-preview'),
+  errorEl: document.getElementById('create-images-error'),
+});
+
+const editUploader = createImageUploader({
+  inputEl: document.getElementById('edit-images-input'),
+  previewEl: document.getElementById('edit-images-preview'),
+  errorEl: document.getElementById('edit-images-error'),
+});
+
+let currentUser = null;
+let myListings = [];
+
+function showFeedback(element, message, isError = false) {
+  element.textContent = message;
+  element.classList.toggle('error', isError);
+  element.classList.remove('hidden');
+  setTimeout(() => element.classList.add('hidden'), 3500);
+}
+
+function setPanelAuthTab(tab) {
+  const isLogin = tab === 'login';
+  panelTabLogin.classList.toggle('active', isLogin);
+  panelTabRegister.classList.toggle('active', !isLogin);
+  panelLoginForm.classList.toggle('hidden', !isLogin);
+  panelRegisterForm.classList.toggle('hidden', isLogin);
+}
+
+function showPanelAuthFeedback(message, isError = false) {
+  panelAuthFeedback.textContent = message;
+  panelAuthFeedback.classList.toggle('error', isError);
+  panelAuthFeedback.classList.remove('hidden');
+}
+
+function clearPanelAuthFeedback() {
+  panelAuthFeedback.textContent = '';
+  panelAuthFeedback.classList.add('hidden');
+  panelAuthFeedback.classList.remove('error');
+}
+
+function renderAuthState() {
+  const isLoggedIn = Boolean(currentUser);
+  authGate.classList.toggle('hidden', isLoggedIn);
+  panelDashboard.classList.toggle('hidden', !isLoggedIn);
+  panelLogoutBtn.classList.toggle('hidden', !isLoggedIn);
+  panelUserPill.classList.toggle('hidden', !isLoggedIn);
+
+  if (isLoggedIn) {
+    panelUserPill.textContent = `${currentUser.name} (${currentUser.email})`;
+    renderProfile();
+  }
+}
+
+function renderProfile() {
+  if (!currentUser) return;
+  document.getElementById('user-avatar').textContent = (currentUser.name[0] || 'U').toUpperCase();
+  document.getElementById('user-display-name').textContent = currentUser.name;
+  document.getElementById('user-display-sub').textContent = [
+    currentUser.email,
+    currentUser.city,
+    currentUser.phone,
+  ]
+    .filter(Boolean)
+    .join(' • ');
+
+  profileNameInput.value = currentUser.name;
+  profilePhoneInput.value = currentUser.phone || '';
+  profileCitySelect.value = currentUser.city || 'Mumbai';
+
+  if (!createLocationInput.value) {
+    createLocationInput.value = currentUser.city || '';
+  }
+}
+
+async function fetchMyListings() {
+  if (!currentUser) {
+    myListings = [];
+    renderMyListings();
+    return;
+  }
+
+  try {
+    const data = await apiRequest('/api/listings?mine=1');
+    myListings = data.listings || [];
+    renderMyListings();
+  } catch (err) {
+    if (err.status === 401) {
+      currentUser = null;
+      renderAuthState();
+    }
+  }
+}
+
+function renderMyListings() {
+  myAdsList.innerHTML = '';
+  const activeCount = myListings.filter((item) => (item.status || 'active') === 'active').length;
+  const soldCount = myListings.length - activeCount;
+
+  statTotal.textContent = String(myListings.length);
+  statActive.textContent = String(activeCount);
+  statSold.textContent = String(soldCount);
+  myAdsCount.textContent = `${myListings.length} ${myListings.length === 1 ? 'post' : 'posts'}`;
+
+  if (myListings.length === 0) {
+    myAdsEmpty.classList.remove('hidden');
+    return;
+  }
+
+  myAdsEmpty.classList.add('hidden');
+
+  for (const item of myListings) {
+    const status = item.status || 'active';
+    const approval = (item.approvalStatus || 'approved').toLowerCase();
+    const approvalLabel =
+      approval === 'pending'
+        ? 'Pending Approval'
+        : approval === 'rejected'
+          ? 'Rejected'
+          : 'Approved';
+    const images = Array.isArray(item.images) ? item.images : [];
+    const row = document.createElement('article');
+    row.className = 'my-ad-row';
+
+    row.innerHTML = `
+      <div class="my-ad-left">
+        <div class="my-ad-thumb" style="background:${item.color || '#e2e8f0'}"></div>
+        <div class="my-ad-info">
+          <div class="my-ad-top">
+            <span class="status-pill approval-${approval}">${approvalLabel}</span>
+            <span class="status-pill ${status}">${status}</span>
+            <span class="badge">${item.category}</span>
+            ${images.length > 0 ? `<span class="results-count">${images.length} ${images.length === 1 ? 'photo' : 'photos'}</span>` : ''}
+          </div>
+          <h3 class="my-ad-title"></h3>
+          <p class="my-ad-meta"></p>
+        </div>
+      </div>
+      <div class="my-ad-actions">
+        <button type="button" class="btn-secondary btn-small" data-action="edit">Edit</button>
+        <button type="button" class="btn-secondary btn-small" data-action="toggle-status">
+          ${status === 'active' ? 'Mark Sold' : 'Reactivate'}
+        </button>
+        <button type="button" class="btn-danger btn-small" data-action="delete">Delete</button>
+      </div>
+    `;
+
+    if (images.length > 0) {
+      const thumbImg = document.createElement('img');
+      thumbImg.src = images[0];
+      thumbImg.alt = item.title;
+      row.querySelector('.my-ad-thumb').appendChild(thumbImg);
+    } else {
+      row.querySelector('.my-ad-thumb').textContent = item.category[0] || 'A';
+    }
+
+    row.querySelector('.my-ad-title').textContent = `${item.title} — ${formatPrice(item.price)}`;
+    row.querySelector('.my-ad-meta').textContent = `${item.location} • ${item.condition || 'Used'} • ${item.postedAt}`;
+
+    row.querySelector('[data-action="edit"]').addEventListener('click', () => openEditModal(item));
+    row.querySelector('[data-action="toggle-status"]').addEventListener('click', () => toggleAdStatus(item));
+    row.querySelector('[data-action="delete"]').addEventListener('click', () => deleteAd(item.id));
+
+    myAdsList.appendChild(row);
+  }
+}
+
+function openEditModal(item) {
+  editForm.elements.id.value = item.id;
+  editForm.elements.title.value = item.title;
+  editForm.elements.category.value = item.category;
+  editForm.elements.price.value = item.price;
+  editForm.elements.condition.value = item.condition || 'Used';
+  editForm.elements.location.value = item.location;
+  editForm.elements.description.value = item.description || '';
+  editUploader.setImages(item.images || []);
+  editModal.showModal();
+}
+
+async function toggleAdStatus(item) {
+  const nextStatus = (item.status || 'active') === 'active' ? 'sold' : 'active';
+  await apiRequest(`/api/listings/${item.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: nextStatus }),
+  });
+  await fetchMyListings();
+}
+
+async function deleteAd(id) {
+  await apiRequest(`/api/listings/${id}`, { method: 'DELETE' });
+  await fetchMyListings();
+}
+
+panelTabLogin.addEventListener('click', () => {
+  clearPanelAuthFeedback();
+  setPanelAuthTab('login');
+});
+
+panelTabRegister.addEventListener('click', () => {
+  clearPanelAuthFeedback();
+  setPanelAuthTab('register');
+});
+
+panelRegisterForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  clearPanelAuthFeedback();
+  const formData = new FormData(panelRegisterForm);
+  const email = String(formData.get('email') || '').trim();
+
+  try {
+    await registerUser({
+      name: formData.get('name'),
+      email,
+      phone: formData.get('phone'),
+      city: formData.get('city'),
+      password: formData.get('password'),
+    });
+    panelRegisterForm.reset();
+    setPanelAuthTab('login');
+    panelLoginForm.elements.email.value = email;
+    panelLoginForm.elements.password.value = '';
+    showPanelAuthFeedback('Registration successful! Please log in with your email and password.');
+  } catch (err) {
+    showPanelAuthFeedback(err.message, true);
+  }
+});
+
+panelLoginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  clearPanelAuthFeedback();
+  const formData = new FormData(panelLoginForm);
+
+  try {
+    currentUser = await loginUser({
+      email: formData.get('email'),
+      password: formData.get('password'),
+    });
+    panelLoginForm.reset();
+    renderAuthState();
+    await fetchMyListings();
+  } catch (err) {
+    showPanelAuthFeedback(err.message, true);
+  }
+});
+
+panelLogoutBtn.addEventListener('click', async () => {
+  await logoutUser();
+  currentUser = null;
+  myListings = [];
+  renderAuthState();
+  setPanelAuthTab('login');
+});
+
+profileForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    currentUser = await updateProfile({
+      name: profileNameInput.value.trim(),
+      phone: profilePhoneInput.value.trim(),
+      city: profileCitySelect.value,
+    });
+    renderAuthState();
+    showFeedback(profileFeedback, 'Profile saved!');
+  } catch (err) {
+    showFeedback(profileFeedback, err.message, true);
+  }
+});
+
+createAdForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formData = new FormData(createAdForm);
+
+  try {
+    await apiRequest('/api/listings', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: formData.get('title'),
+        category: formData.get('category'),
+        price: Number(formData.get('price')),
+        condition: formData.get('condition'),
+        location: formData.get('location'),
+        description: formData.get('description'),
+        images: createUploader.getImages(),
+      }),
+    });
+
+    createAdForm.reset();
+    createUploader.reset();
+    createLocationInput.value = currentUser.city || '';
+    showFeedback(postFeedback, 'Post submitted! It will appear on the website after Superadmin approval.');
+    await fetchMyListings();
+  } catch (err) {
+    showFeedback(postFeedback, err.message, true);
+  }
+});
+
+editForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formData = new FormData(editForm);
+  const id = formData.get('id');
+
+  await apiRequest(`/api/listings/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      title: formData.get('title'),
+      category: formData.get('category'),
+      price: Number(formData.get('price')),
+      condition: formData.get('condition'),
+      location: formData.get('location'),
+      description: formData.get('description'),
+      images: editUploader.getImages(),
+    }),
+  });
+
+  editModal.close();
+  await fetchMyListings();
+});
+
+document.getElementById('close-edit-modal').addEventListener('click', () => editModal.close());
+document.getElementById('cancel-edit-modal').addEventListener('click', () => editModal.close());
+
+async function init() {
+  currentUser = await fetchCurrentUser();
+  renderAuthState();
+  if (currentUser) {
+    await fetchMyListings();
+  }
+}
+
+init();

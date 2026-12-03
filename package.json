@@ -1,0 +1,14 @@
+{
+  "name": "bazaarhub",
+  "version": "1.0.0",
+  "description": "BazaarHub — Local Buy & Sell Marketplace",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "license": "ISC"
+}

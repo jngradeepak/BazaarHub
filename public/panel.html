@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Panel — BazaarHub</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner" style="justify-content: space-between;">
+      <a href="/" class="brand" aria-label="BazaarHub Home">
+        <span class="brand-badge">Bazaar</span>
+        <span class="brand-text">Hub</span>
+      </a>
+
+      <div class="nav-actions">
+        <span id="panel-user-pill" class="user-pill hidden"></span>
+        <a href="/" class="btn-panel">Browse Marketplace</a>
+        <button id="panel-logout-btn" type="button" class="btn-secondary btn-small hidden">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="hero-banner" style="padding: 20px 26px;">
+      <div>
+        <p class="hero-eyebrow">User Panel</p>
+        <h1 style="font-size: 1.45rem;">Manage your profile &amp; ads</h1>
+        <p class="hero-subtitle">Create, edit, mark as sold, or delete your posts.</p>
+      </div>
+      <a href="/" class="btn-primary" style="text-decoration: none;">View Public Ads</a>
+    </section>
+
+    <section id="auth-gate" class="auth-gate-wrap hidden">
+      <div class="panel-card auth-gate-card">
+        <h2 style="margin-bottom: 6px;">Register or Login</h2>
+        <p class="profile-sub" style="margin-bottom: 16px;">
+          Please register an account first, then log in to create and manage your posts.
+        </p>
+
+        <div class="auth-tabs" role="tablist">
+          <button type="button" id="panel-tab-login" class="auth-tab active">Login</button>
+          <button type="button" id="panel-tab-register" class="auth-tab">Register</button>
+        </div>
+
+        <form id="panel-login-form" class="form-grid">
+          <label>
+            Email
+            <input name="email" type="email" required />
+          </label>
+          <label>
+            Password
+            <input name="password" type="password" required minlength="6" />
+          </label>
+          <button type="submit" class="btn-primary">Login to Panel</button>
+        </form>
+
+        <form id="panel-register-form" class="form-grid hidden">
+          <label>
+            Full Name
+            <input name="name" type="text" required />
+          </label>
+          <label>
+            Email
+            <input name="email" type="email" required />
+          </label>
+          <label>
+            Phone Number
+            <input name="phone" type="tel" />
+          </label>
+          <label>
+            Default City
+            <select name="city">
+              <option value="Mumbai">Mumbai</option>
+              <option value="Delhi">Delhi</option>
+              <option value="Bengaluru">Bengaluru</option>
+              <option value="Hyderabad">Hyderabad</option>
+              <option value="Pune">Pune</option>
+              <option value="Chennai">Chennai</option>
+            </select>
+          </label>
+          <label>
+            Password (min 6 characters)
+            <input name="password" type="password" required minlength="6" />
+          </label>
+          <button type="submit" class="btn-primary">Create Account</button>
+        </form>
+
+        <p id="panel-auth-feedback" class="feedback-msg hidden"></p>
+      </div>
+    </section>
+
+    <div id="panel-dashboard" class="panel-layout hidden">
+      <aside class="panel-card">
+        <div class="profile-header">
+          <div id="user-avatar" class="avatar-circle">R</div>
+          <div>
+            <h2 id="user-display-name" style="margin: 0; font-size: 1.15rem;">Rahul Sharma</h2>
+            <p id="user-display-sub" class="profile-sub">Mumbai</p>
+          </div>
+        </div>
+
+        <form id="profile-form" class="form-grid">
+          <label>
+            Your Name
+            <input id="profile-name" name="name" type="text" required placeholder="e.g. Rahul Sharma" />
+          </label>
+          <label>
+            Phone Number
+            <input id="profile-phone" name="phone" type="tel" placeholder="e.g. +91 98765 43210" />
+          </label>
+          <label>
+            Default City
+            <select id="profile-city" name="city">
+              <option value="Mumbai">Mumbai</option>
+              <option value="Delhi">Delhi</option>
+              <option value="Bengaluru">Bengaluru</option>
+              <option value="Hyderabad">Hyderabad</option>
+              <option value="Pune">Pune</option>
+              <option value="Chennai">Chennai</option>
+            </select>
+          </label>
+          <button type="submit" class="btn-primary">Save Profile</button>
+          <p id="profile-feedback" class="feedback-msg hidden"></p>
+        </form>
+      </aside>
+
+      <div style="display: flex; flex-direction: column; gap: 22px;">
+        <section class="stats-row" aria-label="Ad statistics">
+          <div class="stat-box">
+            <span id="stat-total" class="stat-value">0</span>
+            <span class="stat-label">Total Posts</span>
+          </div>
+          <div class="stat-box">
+            <span id="stat-active" class="stat-value">0</span>
+            <span class="stat-label">Active Ads</span>
+          </div>
+          <div class="stat-box">
+            <span id="stat-sold" class="stat-value">0</span>
+            <span class="stat-label">Sold Ads</span>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <h3>Create New Post</h3>
+          <form id="create-ad-form" class="form-grid">
+            <div class="panel-form-two-col">
+              <label>
+                Ad Title
+                <input name="title" type="text" required placeholder="e.g. OnePlus 12R 5G 256GB" />
+              </label>
+              <label>
+                Category
+                <select name="category" required>
+                  <option value="Mobiles">Mobiles</option>
+                  <option value="Vehicles">Vehicles</option>
+                  <option value="Property">Property</option>
+                  <option value="Electronics">Electronics</option>
+                  <option value="Furniture">Furniture</option>
+                  <option value="Bikes">Bikes</option>
+                </select>
+              </label>
+              <label>
+                Price (₹)
+                <input name="price" type="number" min="1" required placeholder="e.g. 38000" />
+              </label>
+              <label>
+                Condition
+                <select name="condition">
+                  <option value="Like New">Like New</option>
+                  <option value="Used" selected>Used</option>
+                  <option value="New">New</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              Location
+              <input id="create-location" name="location" type="text" required placeholder="e.g. Mumbai, Andheri West" />
+            </label>
+            <label>
+              Description
+              <textarea name="description" rows="2" placeholder="Item details, age, accessories..."></textarea>
+            </label>
+            <label>
+              Photos (1 or multiple, max 6)
+              <input id="create-images-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple />
+            </label>
+            <p id="create-images-error" class="feedback-msg error hidden"></p>
+            <div id="create-images-preview" class="upload-preview-grid hidden"></div>
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn-primary">Publish Post</button>
+            </div>
+            <p id="post-feedback" class="feedback-msg hidden"></p>
+          </form>
+        </section>
+
+        <section>
+          <div class="section-header">
+            <h2>My Posts</h2>
+            <span id="my-ads-count" class="results-count">0 posts</span>
+          </div>
+          <div id="my-ads-list" class="my-ads-list"></div>
+          <p id="my-ads-empty" class="empty-state hidden">
+            You have not created any posts yet. Use the form above to publish your first post!
+          </p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="edit-modal" class="modal">
+    <form id="edit-form" class="modal-card">
+      <div class="modal-header">
+        <h3>Edit Post</h3>
+        <button type="button" id="close-edit-modal" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <input type="hidden" name="id" />
+      <div class="form-grid">
+        <label>
+          Ad Title
+          <input name="title" type="text" required />
+        </label>
+        <label>
+          Category
+          <select name="category" required>
+            <option value="Mobiles">Mobiles</option>
+            <option value="Vehicles">Vehicles</option>
+            <option value="Property">Property</option>
+            <option value="Electronics">Electronics</option>
+            <option value="Furniture">Furniture</option>
+            <option value="Bikes">Bikes</option>
+          </select>
+        </label>
+        <label>
+          Price (₹)
+          <input name="price" type="number" min="1" required />
+        </label>
+        <label>
+          Condition
+          <select name="condition">
+            <option value="Like New">Like New</option>
+            <option value="Used">Used</option>
+            <option value="New">New</option>
+          </select>
+        </label>
+        <label>
+          Location
+          <input name="location" type="text" required />
+        </label>
+        <label>
+          Description
+          <textarea name="description" rows="3"></textarea>
+        </label>
+        <label>
+          Photos (1 or multiple, max 6)
+          <input id="edit-images-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple />
+        </label>
+        <p id="edit-images-error" class="feedback-msg error hidden"></p>
+        <div id="edit-images-preview" class="upload-preview-grid hidden"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="cancel-edit-modal" class="btn-secondary">Cancel</button>
+        <button type="submit" class="btn-primary">Save Changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/panel.js"></script>
+</body>
+</html>

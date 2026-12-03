@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BazaarHub — Buy &amp; Sell Near You</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="BazaarHub Home">
+        <span class="brand-badge">Bazaar</span>
+        <span class="brand-text">Hub</span>
+      </a>
+
+      <form id="search-form" class="search-bar" role="search">
+        <select id="location-select" aria-label="Select location">
+          <option value="">All India</option>
+          <option value="Mumbai">Mumbai</option>
+          <option value="Delhi">Delhi</option>
+          <option value="Bengaluru">Bengaluru</option>
+          <option value="Hyderabad">Hyderabad</option>
+          <option value="Pune">Pune</option>
+          <option value="Chennai">Chennai</option>
+        </select>
+        <input
+          id="search-input"
+          type="search"
+          placeholder="Find Cars, Mobile Phones and more..."
+          aria-label="Search listings"
+        />
+        <button type="submit" class="btn-search">Search</button>
+      </form>
+
+      <div class="nav-actions">
+        <span id="nav-user-pill" class="user-pill hidden"></span>
+        <button id="open-auth-modal" type="button" class="btn-panel">Login / Register</button>
+        <a id="nav-panel-link" href="/panel" class="btn-panel hidden">User Panel</a>
+        <a id="nav-admin-link" href="/superadmin" class="btn-panel hidden">Superadmin Panel</a>
+        <button id="logout-btn" type="button" class="btn-secondary btn-small hidden">Logout</button>
+      </div>
+    </div>
+
+    <nav class="categories-bar" aria-label="Categories">
+      <div class="container categories-inner" id="category-tabs">
+        <button type="button" class="cat-chip active" data-category="All">All Categories</button>
+        <button type="button" class="cat-chip" data-category="Mobiles">Mobiles</button>
+        <button type="button" class="cat-chip" data-category="Vehicles">Vehicles</button>
+        <button type="button" class="cat-chip" data-category="Property">Property</button>
+        <button type="button" class="cat-chip" data-category="Electronics">Electronics</button>
+        <button type="button" class="cat-chip" data-category="Furniture">Furniture</button>
+        <button type="button" class="cat-chip" data-category="Bikes">Bikes</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container main-content">
+    <section class="hero-banner">
+      <div>
+        <p class="hero-eyebrow">Local Marketplace</p>
+        <h1>Buy and sell anything in your city</h1>
+        <p class="hero-subtitle">Browse verified local listings across mobiles, cars, property, and electronics.</p>
+      </div>
+      <button id="hero-sell-btn" type="button" class="btn-primary">Post a Free Ad</button>
+    </section>
+
+    <section class="listings-section">
+      <div class="section-header">
+        <h2 id="results-heading">Fresh Recommendations</h2>
+        <span id="results-count" class="results-count">0 ads</span>
+      </div>
+
+      <p id="home-notice" class="home-notice hidden"></p>
+      <div id="listings-grid" class="listings-grid" aria-live="polite"></div>
+      <p id="empty-state" class="empty-state hidden">No ads found matching your search. Try clearing filters.</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>BazaarHub — Built with Node.js</span>
+      <a href="/superadmin" class="footer-link">Superadmin Panel</a>
+    </div>
+  </footer>
+
+  <!-- Auth Modal (Register / Login) -->
+  <dialog id="auth-modal" class="modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="auth-modal-title">Login to BazaarHub</h3>
+        <button type="button" id="close-auth-modal" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <p id="auth-notice" class="auth-notice hidden"></p>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tab-login" class="auth-tab active" data-auth-tab="login">Login</button>
+        <button type="button" id="tab-register" class="auth-tab" data-auth-tab="register">Register</button>
+      </div>
+
+      <form id="login-form" class="form-grid">
+        <label>
+          Email
+          <input name="email" type="email" required />
+        </label>
+        <label>
+          Password
+          <input name="password" type="password" required minlength="6" />
+        </label>
+        <button type="submit" class="btn-primary">Login</button>
+      </form>
+
+      <form id="register-form" class="form-grid hidden">
+        <label>
+          Full Name
+          <input name="name" type="text" required />
+        </label>
+        <label>
+          Email
+          <input name="email" type="email" required />
+        </label>
+        <label>
+          Phone Number
+          <input name="phone" type="tel" />
+        </label>
+        <label>
+          City
+          <select name="city">
+            <option value="Mumbai">Mumbai</option>
+            <option value="Delhi">Delhi</option>
+            <option value="Bengaluru">Bengaluru</option>
+            <option value="Hyderabad">Hyderabad</option>
+            <option value="Pune">Pune</option>
+            <option value="Chennai">Chennai</option>
+          </select>
+        </label>
+        <label>
+          Password (min 6 characters)
+          <input name="password" type="password" required minlength="6" />
+        </label>
+        <button type="submit" class="btn-primary">Create Account</button>
+      </form>
+
+      <p id="auth-feedback" class="feedback-msg hidden"></p>
+    </div>
+  </dialog>
+
+  <!-- Post Ad Modal -->
+  <dialog id="sell-modal" class="modal">
+    <form id="sell-form" class="modal-card">
+      <div class="modal-header">
+        <h3>Post Your Ad</h3>
+        <button type="button" id="close-sell-modal" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <p id="sell-seller-info" class="auth-notice"></p>
+      <div class="form-grid">
+        <label>
+          Ad Title
+          <input name="title" type="text" required placeholder="e.g. Samsung Galaxy S23 Ultra" />
+        </label>
+        <label>
+          Category
+          <select name="category" required>
+            <option value="Mobiles">Mobiles</option>
+            <option value="Vehicles">Vehicles</option>
+            <option value="Property">Property</option>
+            <option value="Electronics">Electronics</option>
+            <option value="Furniture">Furniture</option>
+            <option value="Bikes">Bikes</option>
+          </select>
+        </label>
+        <label>
+          Price (₹)
+          <input name="price" type="number" min="1" required placeholder="e.g. 45000" />
+        </label>
+        <label>
+          Condition
+          <select name="condition">
+            <option value="Like New">Like New</option>
+            <option value="Used" selected>Used</option>
+            <option value="New">New</option>
+          </select>
+        </label>
+        <label>
+          Location
+          <input name="location" type="text" required placeholder="e.g. Mumbai, Andheri West" />
+        </label>
+        <label>
+          Description
+          <textarea name="description" rows="3" placeholder="Condition, specs, or details..."></textarea>
+        </label>
+        <label>
+          Photos (1 or multiple, max 6)
+          <input id="sell-images-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple />
+        </label>
+        <p id="sell-images-error" class="feedback-msg error hidden"></p>
+        <div id="sell-images-preview" class="upload-preview-grid hidden"></div>
+      </div>
+      <p id="sell-feedback" class="feedback-msg error hidden"></p>
+      <div class="modal-actions">
+        <button type="button" id="cancel-sell-modal" class="btn-secondary">Cancel</button>
+        <button type="submit" class="btn-primary">Publish Ad</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Listing Detail Modal -->
+  <dialog id="detail-modal" class="modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span id="detail-category" class="badge">Category</span>
+        <button type="button" id="close-detail-modal" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <div id="detail-thumb" class="detail-thumb"></div>
+      <div id="detail-gallery" class="detail-gallery hidden"></div>
+      <p id="detail-price" class="detail-price"></p>
+      <h3 id="detail-title" class="detail-title"></h3>
+      <p id="detail-meta" class="detail-meta"></p>
+      <p id="detail-seller" class="detail-seller"></p>
+      <p id="detail-description" class="detail-description"></p>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
