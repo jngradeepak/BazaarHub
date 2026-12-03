@@ -1,9 +1,7 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 
 export const SESSION_COOKIE_NAME = 'bazaarhub_session';
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -81,27 +79,21 @@ export function validateRegistration(body) {
   };
 }
 
-export async function loadStoredUsers(storagePath, fallback = []) {
-  if (!storagePath) return [...fallback];
-  try {
-    const raw = await fs.readFile(storagePath, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-  } catch (err) {
-    if (err.code !== 'ENOENT') {
-      console.error('Failed to read users storage:', err);
-    }
+export function createSessionStore(dbStore = null) {
+  if (dbStore) {
+    return {
+      create(userId) {
+        return dbStore.createSession(userId, SESSION_TTL_MS);
+      },
+      getUserId(token) {
+        return dbStore.getSessionUserId(token);
+      },
+      destroy(token) {
+        dbStore.destroySession(token);
+      },
+    };
   }
-  return [...fallback];
-}
 
-export async function saveStoredUsers(storagePath, users) {
-  if (!storagePath) return;
-  await fs.mkdir(path.dirname(storagePath), { recursive: true });
-  await fs.writeFile(storagePath, JSON.stringify(users, null, 2), 'utf8');
-}
-
-export function createSessionStore() {
   const sessions = new Map();
 
   return {

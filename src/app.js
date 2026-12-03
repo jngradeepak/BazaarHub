@@ -7,20 +7,20 @@ import {
   buildSessionCookie,
   createSessionStore,
   hashPassword,
-  loadStoredUsers,
   parseCookies,
   sanitizeUser,
-  saveStoredUsers,
   SESSION_COOKIE_NAME,
   validateRegistration,
   verifyPassword,
 } from './auth.js';
-import { filterListings, getCategoryColor } from './listings.js';
+import { openDatabase } from './db.js';
+import { getCategoryColor } from './listings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
-const DEFAULT_DATA_PATH = path.resolve(__dirname, '..', 'data', 'listings.json');
-const DEFAULT_USERS_PATH = path.resolve(__dirname, '..', 'data', 'users.json');
+const DEFAULT_DB_PATH = process.env.DB_PATH || path.resolve(__dirname, '..', 'data', 'bazaarhub.db');
+const LEGACY_DATA_PATH = path.resolve(__dirname, '..', 'data', 'listings.json');
+const LEGACY_USERS_PATH = path.resolve(__dirname, '..', 'data', 'users.json');
 const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'data', 'uploads');
 
 const MAX_IMAGES_PER_LISTING = 6;
@@ -154,26 +154,6 @@ async function processListingImages(rawImages, uploadsDir) {
   return { images: savedImages };
 }
 
-async function loadStoredListings(storagePath, fallback) {
-  if (!storagePath) return [...fallback];
-  try {
-    const raw = await fs.readFile(storagePath, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-  } catch (err) {
-    if (err.code !== 'ENOENT') {
-      console.error('Failed to read listings storage:', err);
-    }
-  }
-  return [...fallback];
-}
-
-async function saveStoredListings(storagePath, listings) {
-  if (!storagePath) return;
-  await fs.mkdir(path.dirname(storagePath), { recursive: true });
-  await fs.writeFile(storagePath, JSON.stringify(listings, null, 2), 'utf8');
-}
-
 function validateListingFields(body, { partial = false } = {}) {
   const updates = {};
 
@@ -226,16 +206,30 @@ function validateListingFields(body, { partial = false } = {}) {
 export function createApp(
   seedListings = [],
   {
-    storagePath = DEFAULT_DATA_PATH,
-    usersStoragePath = storagePath === DEFAULT_DATA_PATH ? DEFAULT_USERS_PATH : null,
-    uploadsDir = storagePath === DEFAULT_DATA_PATH ? DEFAULT_UPLOADS_DIR : null,
+    dbPath,
+    storagePath,
+    uploadsDir,
     seedUsers = [],
     superadmin = {},
   } = {},
 ) {
-  let listingsPromise = null;
-  let usersPromise = null;
-  const sessionStore = createSessionStore();
+  const resolvedDbPath =
+    dbPath !== undefined
+      ? dbPath || ':memory:'
+      : storagePath === null
+        ? ':memory:'
+        : storagePath || DEFAULT_DB_PATH;
+  const isDefaultDb = resolvedDbPath === DEFAULT_DB_PATH;
+  const resolvedUploadsDir =
+    uploadsDir !== undefined ? uploadsDir : isDefaultDb ? DEFAULT_UPLOADS_DIR : null;
+
+  const dbStore = openDatabase(resolvedDbPath, {
+    seedListings,
+    seedUsers,
+    legacyListingsPath: isDefaultDb ? LEGACY_DATA_PATH : null,
+    legacyUsersPath: isDefaultDb ? LEGACY_USERS_PATH : null,
+  });
+  const sessionStore = createSessionStore(dbStore);
   const superadminAccount = {
     id: 'superadmin',
     name: String(superadmin.name || process.env.SUPERADMIN_NAME || 'Super Admin').trim(),
@@ -249,20 +243,6 @@ export function createApp(
     createdAt: null,
   };
 
-  async function getListings() {
-    if (!listingsPromise) {
-      listingsPromise = loadStoredListings(storagePath, seedListings);
-    }
-    return listingsPromise;
-  }
-
-  async function getUsers() {
-    if (!usersPromise) {
-      usersPromise = loadStoredUsers(usersStoragePath, seedUsers);
-    }
-    return usersPromise;
-  }
-
   function extractSessionToken(req) {
     const cookies = parseCookies(req.headers?.cookie || '');
     if (cookies[SESSION_COOKIE_NAME]) {
@@ -275,19 +255,18 @@ export function createApp(
     return '';
   }
 
-  async function getAuthenticatedUser(req) {
+  function getAuthenticatedUser(req) {
     const token = extractSessionToken(req);
     const userId = sessionStore.getUserId(token);
     if (!userId) return null;
     if (userId === superadminAccount.id) {
       return superadminAccount;
     }
-    const users = await getUsers();
-    return users.find((user) => user.id === userId) || null;
+    return dbStore.findUserById(userId);
   }
 
-  async function requireSuperadmin(req, res) {
-    const user = await getAuthenticatedUser(req);
+  function requireSuperadmin(req, res) {
+    const user = getAuthenticatedUser(req);
     if (!user) {
       sendJson(res, 401, { error: 'Superadmin login required.' });
       return null;
@@ -299,7 +278,7 @@ export function createApp(
     return user;
   }
 
-  return async function handleRequest(req, res) {
+  async function handleRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost');
 
     if (url.pathname === '/health' && req.method === 'GET') {
@@ -316,27 +295,24 @@ export function createApp(
           return;
         }
 
-        const users = await getUsers();
         const exists =
-          data.email === superadminAccount.email ||
-          users.some((user) => user.email === data.email);
+          data.email === superadminAccount.email || Boolean(dbStore.findUserByEmail(data.email));
         if (exists) {
           sendJson(res, 409, { error: 'An account with this email already exists.' });
           return;
         }
 
-        const newUser = {
+        const newUser = dbStore.createUser({
           id: `user-${crypto.randomUUID()}`,
           name: data.name,
           email: data.email,
           phone: data.phone,
           city: data.city,
+          role: 'user',
           passwordHash: hashPassword(data.password),
           createdAt: new Date().toISOString(),
-        };
+        });
 
-        users.push(newUser);
-        await saveStoredUsers(usersStoragePath, users);
         sendJson(res, 201, { user: sanitizeUser(newUser) });
       } catch {
         sendJson(res, 400, { error: 'Invalid JSON payload.' });
@@ -369,8 +345,7 @@ export function createApp(
           return;
         }
 
-        const users = await getUsers();
-        const user = users.find((item) => item.email === email);
+        const user = dbStore.findUserByEmail(email);
         if (!user || !verifyPassword(password, user.passwordHash)) {
           sendJson(res, 401, { error: 'Invalid email or password.' });
           return;
@@ -397,7 +372,7 @@ export function createApp(
     }
 
     if (url.pathname === '/api/auth/me' && req.method === 'GET') {
-      const user = await getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req);
       if (!user) {
         sendJson(res, 401, { error: 'Authentication required.' });
         return;
@@ -407,7 +382,7 @@ export function createApp(
     }
 
     if (url.pathname === '/api/auth/profile' && req.method === 'PATCH') {
-      const user = await getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req);
       if (!user) {
         sendJson(res, 401, { error: 'Authentication required.' });
         return;
@@ -415,24 +390,40 @@ export function createApp(
 
       try {
         const body = await readJsonBody(req);
+        let nextName = user.name;
+        let nextPhone = user.phone || '';
+        let nextCity = user.city || 'Mumbai';
+
         if (body.name !== undefined) {
           const name = String(body.name || '').trim();
           if (!name) {
             sendJson(res, 400, { error: 'Name is required.' });
             return;
           }
-          user.name = name;
+          nextName = name;
         }
         if (body.phone !== undefined) {
-          user.phone = String(body.phone || '').trim();
+          nextPhone = String(body.phone || '').trim();
         }
         if (body.city !== undefined) {
-          user.city = String(body.city || '').trim() || 'Mumbai';
+          nextCity = String(body.city || '').trim() || 'Mumbai';
         }
 
-        const users = await getUsers();
-        await saveStoredUsers(usersStoragePath, users);
-        sendJson(res, 200, { user: sanitizeUser(user) });
+        let updatedUser;
+        if (user.id === superadminAccount.id) {
+          superadminAccount.name = nextName;
+          superadminAccount.phone = nextPhone;
+          superadminAccount.city = nextCity;
+          updatedUser = superadminAccount;
+        } else {
+          updatedUser = dbStore.updateUserProfile(user.id, {
+            name: nextName,
+            phone: nextPhone,
+            city: nextCity,
+          });
+        }
+
+        sendJson(res, 200, { user: sanitizeUser(updatedUser) });
       } catch {
         sendJson(res, 400, { error: 'Invalid JSON payload.' });
       }
@@ -445,7 +436,7 @@ export function createApp(
       let approvalFilter = 'approved';
 
       if (mine) {
-        const user = await getAuthenticatedUser(req);
+        const user = getAuthenticatedUser(req);
         if (!user) {
           sendJson(res, 401, { error: 'Authentication required.' });
           return;
@@ -454,8 +445,7 @@ export function createApp(
         approvalFilter = url.searchParams.get('approvalStatus') || '';
       }
 
-      const listings = await getListings();
-      const filtered = filterListings(listings, {
+      const filtered = dbStore.findListings({
         category: url.searchParams.get('category') || '',
         query: url.searchParams.get('q') || '',
         location: url.searchParams.get('location') || '',
@@ -468,11 +458,10 @@ export function createApp(
     }
 
     if (url.pathname === '/api/admin/listings' && req.method === 'GET') {
-      const admin = await requireSuperadmin(req, res);
+      const admin = requireSuperadmin(req, res);
       if (!admin) return;
 
-      const listings = await getListings();
-      const filtered = filterListings(listings, {
+      const filtered = dbStore.findListings({
         category: url.searchParams.get('category') || '',
         query: url.searchParams.get('q') || '',
         location: url.searchParams.get('location') || '',
@@ -485,13 +474,12 @@ export function createApp(
 
     const adminItemMatch = url.pathname.match(/^\/api\/admin\/listings\/(\d+)$/);
     if (adminItemMatch) {
-      const admin = await requireSuperadmin(req, res);
+      const admin = requireSuperadmin(req, res);
       if (!admin) return;
 
       const listingId = Number(adminItemMatch[1]);
-      const listings = await getListings();
-      const index = listings.findIndex((item) => item.id === listingId);
-      if (index === -1) {
+      const existing = dbStore.findListingById(listingId);
+      if (!existing) {
         sendJson(res, 404, { error: 'Listing not found.' });
         return;
       }
@@ -505,9 +493,8 @@ export function createApp(
             return;
           }
 
-          listings[index] = { ...listings[index], approvalStatus };
-          await saveStoredListings(storagePath, listings);
-          sendJson(res, 200, { listing: listings[index] });
+          const updated = dbStore.updateListing(listingId, { approvalStatus });
+          sendJson(res, 200, { listing: updated });
         } catch (err) {
           sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
         }
@@ -515,15 +502,14 @@ export function createApp(
       }
 
       if (req.method === 'DELETE') {
-        const [removed] = listings.splice(index, 1);
-        await saveStoredListings(storagePath, listings);
+        const removed = dbStore.deleteListing(listingId);
         sendJson(res, 200, { deleted: removed });
         return;
       }
     }
 
     if (url.pathname === '/api/listings' && req.method === 'POST') {
-      const user = await getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req);
       if (!user) {
         sendJson(res, 401, { error: 'Please login to post an ad.' });
         return;
@@ -539,15 +525,14 @@ export function createApp(
 
         const { error: imgError, images } = await processListingImages(
           body.images === undefined ? [] : body.images,
-          uploadsDir,
+          resolvedUploadsDir,
         );
         if (imgError) {
           sendJson(res, 400, { error: imgError });
           return;
         }
 
-        const listings = await getListings();
-        const newListing = {
+        const newListing = dbStore.createListing({
           id: Date.now() + Math.floor(Math.random() * 1000),
           ownerId: user.id,
           sellerName: user.name,
@@ -558,10 +543,8 @@ export function createApp(
           approvalStatus: 'pending',
           postedAt: 'Just now',
           badge: 'New',
-        };
+        });
 
-        listings.unshift(newListing);
-        await saveStoredListings(storagePath, listings);
         sendJson(res, 201, { listing: newListing });
       } catch (err) {
         sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
@@ -572,21 +555,20 @@ export function createApp(
     const itemMatch = url.pathname.match(/^\/api\/listings\/(\d+)$/);
     if (itemMatch) {
       const listingId = Number(itemMatch[1]);
-      const listings = await getListings();
-      const index = listings.findIndex((item) => item.id === listingId);
+      const existing = dbStore.findListingById(listingId);
 
-      if (index === -1) {
+      if (!existing) {
         sendJson(res, 404, { error: 'Listing not found.' });
         return;
       }
 
       if (req.method === 'PATCH') {
-        const user = await getAuthenticatedUser(req);
+        const user = getAuthenticatedUser(req);
         if (!user) {
           sendJson(res, 401, { error: 'Please login to edit listings.' });
           return;
         }
-        if (listings[index].ownerId !== user.id) {
+        if (existing.ownerId !== user.id) {
           sendJson(res, 403, { error: 'You can only edit your own listings.' });
           return;
         }
@@ -599,7 +581,10 @@ export function createApp(
             return;
           }
 
-          const { error: imgError, images } = await processListingImages(body.images, uploadsDir);
+          const { error: imgError, images } = await processListingImages(
+            body.images,
+            resolvedUploadsDir,
+          );
           if (imgError) {
             sendJson(res, 400, { error: imgError });
             return;
@@ -608,9 +593,8 @@ export function createApp(
             updates.images = images;
           }
 
-          listings[index] = { ...listings[index], ...updates };
-          await saveStoredListings(storagePath, listings);
-          sendJson(res, 200, { listing: listings[index] });
+          const updated = dbStore.updateListing(listingId, updates);
+          sendJson(res, 200, { listing: updated });
         } catch (err) {
           sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
         }
@@ -618,30 +602,29 @@ export function createApp(
       }
 
       if (req.method === 'DELETE') {
-        const user = await getAuthenticatedUser(req);
+        const user = getAuthenticatedUser(req);
         if (!user) {
           sendJson(res, 401, { error: 'Please login to delete listings.' });
           return;
         }
-        if (listings[index].ownerId !== user.id) {
+        if (existing.ownerId !== user.id) {
           sendJson(res, 403, { error: 'You can only delete your own listings.' });
           return;
         }
 
-        const [removed] = listings.splice(index, 1);
-        await saveStoredListings(storagePath, listings);
+        const removed = dbStore.deleteListing(listingId);
         sendJson(res, 200, { deleted: removed });
         return;
       }
     }
 
     if (req.method === 'GET' && url.pathname.startsWith('/uploads/')) {
-      if (!uploadsDir) {
+      if (!resolvedUploadsDir) {
         sendJson(res, 404, { error: 'Not Found' });
         return;
       }
       const filename = url.pathname.slice('/uploads/'.length);
-      await serveFileFromDir(res, uploadsDir, filename);
+      await serveFileFromDir(res, resolvedUploadsDir, filename);
       return;
     }
 
@@ -651,5 +634,8 @@ export function createApp(
     }
 
     sendJson(res, 405, { error: 'Method Not Allowed' });
-  };
+  }
+
+  handleRequest.close = () => dbStore.close();
+  return handleRequest;
 }

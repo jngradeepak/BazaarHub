@@ -2,7 +2,18 @@ import http from 'node:http';
 import { createApp } from './app.js';
 
 const PORT = Number(process.env.PORT) || 3000;
-const server = http.createServer(createApp());
+const app = createApp();
+const server = http.createServer(app);
+
+function shutdown() {
+  server.close(() => {
+    app.close?.();
+    process.exit(0);
+  });
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {

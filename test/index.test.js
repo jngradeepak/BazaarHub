@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { createApp } from '../src/app.js';
+import { openDatabase } from '../src/db.js';
 import { filterListings, initialListings } from '../src/listings.js';
 
 function createMockResponse() {
@@ -513,4 +514,155 @@ test('Superadmin must approve new posts before they appear on the public website
     headers: { cookie: adminCookie },
   });
   assert.equal(adminDelete.statusCode, 200);
+});
+
+test('SQLite persists users, sessions, and listings across app restarts', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bazaarhub-sqlite-'));
+  const dbPath = path.join(tempDir, 'bazaarhub.db');
+
+  let app1 = null;
+  let app2 = null;
+
+  try {
+    app1 = createApp([], {
+      dbPath,
+      uploadsDir: null,
+      superadmin: {
+        email: 'admin@bazaarhub.com',
+        password: 'AdminSecret99',
+      },
+    });
+
+    const regRes = await invokeApp(app1, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: {
+        name: 'Meera',
+        email: 'meera@example.com',
+        phone: '9876543210',
+        city: 'Jaipur',
+        password: 'password123',
+      },
+    });
+    assert.equal(regRes.statusCode, 201);
+
+    const loginRes = await invokeApp(app1, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'meera@example.com', password: 'password123' },
+    });
+    assert.equal(loginRes.statusCode, 200);
+    const cookie = extractSessionCookie(loginRes);
+
+    const postRes = await invokeApp(app1, {
+      method: 'POST',
+      url: '/api/listings',
+      headers: { cookie },
+      body: {
+        title: 'Wooden Study Desk',
+        category: 'Furniture',
+        price: 8500,
+        location: 'Jaipur, Malviya Nagar',
+      },
+    });
+    assert.equal(postRes.statusCode, 201);
+    const createdId = JSON.parse(postRes.body).listing.id;
+
+    // Approve via superadmin
+    const adminLogin = await invokeApp(app1, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'admin@bazaarhub.com', password: 'AdminSecret99' },
+    });
+    const adminCookie = extractSessionCookie(adminLogin);
+    const approveRes = await invokeApp(app1, {
+      method: 'PATCH',
+      url: `/api/admin/listings/${createdId}`,
+      headers: { cookie: adminCookie },
+      body: { approvalStatus: 'approved' },
+    });
+    assert.equal(approveRes.statusCode, 200);
+
+    app1.close();
+    app1 = null;
+
+    // Reopen app against the same SQLite database file
+    app2 = createApp([], { dbPath, uploadsDir: null });
+
+    // Session persisted in SQLite
+    const meRes = await invokeApp(app2, {
+      url: '/api/auth/me',
+      headers: { cookie },
+    });
+    assert.equal(meRes.statusCode, 200);
+    assert.equal(JSON.parse(meRes.body).user.email, 'meera@example.com');
+
+    // Public listing persisted in SQLite
+    const listRes = await invokeApp(app2, { url: '/api/listings?category=Furniture&q=Desk' });
+    assert.equal(listRes.statusCode, 200);
+    const listings = JSON.parse(listRes.body).listings;
+    assert.equal(listings.length, 1);
+    assert.equal(listings[0].id, createdId);
+    assert.equal(listings[0].title, 'Wooden Study Desk');
+  } finally {
+    app1?.close();
+    app2?.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('SQLite migrates legacy JSON users and listings when database is empty', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bazaarhub-migrate-'));
+  const dbPath = path.join(tempDir, 'bazaarhub.db');
+  const legacyUsersPath = path.join(tempDir, 'users.json');
+  const legacyListingsPath = path.join(tempDir, 'listings.json');
+
+  let store = null;
+  try {
+    await fs.writeFile(
+      legacyUsersPath,
+      JSON.stringify([
+        {
+          id: 'user-1',
+          name: 'Legacy User',
+          email: 'legacy@example.com',
+          phone: '9999999999',
+          city: 'Delhi',
+          passwordHash: 'salt:hash',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ]),
+    );
+    await fs.writeFile(
+      legacyListingsPath,
+      JSON.stringify([
+        {
+          id: 101,
+          ownerId: 'user-1',
+          sellerName: 'Legacy User',
+          sellerPhone: '9999999999',
+          title: 'Legacy Phone',
+          price: 12000,
+          category: 'Mobiles',
+          location: 'Delhi',
+          status: 'active',
+          approvalStatus: 'approved',
+          images: ['/uploads/sample.png'],
+        },
+      ]),
+    );
+
+    store = openDatabase(dbPath, { legacyUsersPath, legacyListingsPath });
+    const user = store.findUserByEmail('legacy@example.com');
+    assert.equal(user.id, 'user-1');
+    assert.equal(user.name, 'Legacy User');
+
+    const listings = store.findListings({ approvalStatus: 'approved' });
+    assert.equal(listings.length, 1);
+    assert.equal(listings[0].id, 101);
+    assert.deepEqual(listings[0].images, ['/uploads/sample.png']);
+  } finally {
+    store?.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
 });
