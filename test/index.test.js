@@ -842,3 +842,209 @@ test('Superadmin can manage Category Master and City Master and public /api/mast
     app.close();
   }
 });
+
+test('Users can reset a forgotten password via 6-digit verification code and old sessions are invalidated', async () => {
+  const app = createTestApp();
+
+  try {
+    // HTML pages include Forgot Password controls
+    const homeRes = await invokeApp(app, { url: '/' });
+    const panelRes = await invokeApp(app, { url: '/panel' });
+    assert.match(homeRes.body, /id="open-forgot-btn"/);
+    assert.match(homeRes.body, /id="forgot-request-form"/);
+    assert.match(homeRes.body, /id="forgot-reset-form"/);
+    assert.match(panelRes.body, /id="panel-open-forgot-btn"/);
+    assert.match(panelRes.body, /id="panel-forgot-request-form"/);
+    assert.match(panelRes.body, /id="panel-forgot-reset-form"/);
+
+    // Register & log in
+    await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: {
+        name: 'Priya',
+        email: 'priya@example.com',
+        password: 'oldpassword',
+      },
+    });
+    const loginBefore = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'priya@example.com', password: 'oldpassword' },
+    });
+    assert.equal(loginBefore.statusCode, 200);
+    const oldCookie = extractSessionCookie(loginBefore);
+
+    // Unknown email returns generic 200 without devCode
+    const unknownRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/forgot-password',
+      body: { email: 'nobody@example.com' },
+    });
+    assert.equal(unknownRes.statusCode, 200);
+    assert.equal(JSON.parse(unknownRes.body).devCode, undefined);
+
+    // Invalid email rejected
+    const invalidEmailRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/forgot-password',
+      body: { email: 'not-an-email' },
+    });
+    assert.equal(invalidEmailRes.statusCode, 400);
+
+    // Request reset code for Priya
+    const forgotRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/forgot-password',
+      body: { email: 'PRIYA@example.com' },
+    });
+    assert.equal(forgotRes.statusCode, 200);
+    const forgotBody = JSON.parse(forgotRes.body);
+    assert.match(forgotBody.devCode, /^\d{6}$/);
+
+    // Short password rejected
+    const shortPwRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/reset-password',
+      body: {
+        email: 'priya@example.com',
+        code: forgotBody.devCode,
+        newPassword: '123',
+      },
+    });
+    assert.equal(shortPwRes.statusCode, 400);
+
+    // Reset with valid code
+    const resetRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/reset-password',
+      body: {
+        email: 'priya@example.com',
+        code: forgotBody.devCode,
+        newPassword: 'newpassword123',
+      },
+    });
+    assert.equal(resetRes.statusCode, 200);
+
+    // Old session invalidated
+    const oldMeRes = await invokeApp(app, {
+      url: '/api/auth/me',
+      headers: { cookie: oldCookie },
+    });
+    assert.equal(oldMeRes.statusCode, 401);
+
+    // Old password rejected, new password accepted
+    const oldLoginRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'priya@example.com', password: 'oldpassword' },
+    });
+    assert.equal(oldLoginRes.statusCode, 401);
+
+    const newLoginRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'priya@example.com', password: 'newpassword123' },
+    });
+    assert.equal(newLoginRes.statusCode, 200);
+
+    // Reusing the same code fails
+    const reuseRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/reset-password',
+      body: {
+        email: 'priya@example.com',
+        code: forgotBody.devCode,
+        newPassword: 'anotherpassword',
+      },
+    });
+    assert.equal(reuseRes.statusCode, 400);
+  } finally {
+    app.close();
+  }
+});
+
+test('Password reset enforces expiry, max attempts, and supports hidden code with notifier', async () => {
+  const sent = [];
+  const app = createApp([], {
+    storagePath: null,
+    uploadsDir: null,
+    exposeResetCode: false,
+    onPasswordResetCode: (payload) => {
+      sent.push(payload);
+    },
+  });
+
+  try {
+    await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Dev', email: 'dev@example.com', password: 'password123' },
+    });
+
+    const forgotRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/forgot-password',
+      body: { email: 'dev@example.com' },
+    });
+    assert.equal(forgotRes.statusCode, 200);
+    assert.equal(JSON.parse(forgotRes.body).devCode, undefined);
+    assert.equal(sent.length, 1);
+    const issuedCode = sent[0].code;
+
+    // 5 wrong attempts lock out the code even if the 6th uses the right code
+    for (let i = 0; i < 4; i += 1) {
+      const wrongRes = await invokeApp(app, {
+        method: 'POST',
+        url: '/api/auth/reset-password',
+        body: { email: 'dev@example.com', code: '000000', newPassword: 'newpassword123' },
+      });
+      assert.equal(wrongRes.statusCode, 400);
+    }
+    const fifthWrong = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/reset-password',
+      body: { email: 'dev@example.com', code: '000000', newPassword: 'newpassword123' },
+    });
+    assert.equal(fifthWrong.statusCode, 429);
+
+    const afterLockout = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/reset-password',
+      body: { email: 'dev@example.com', code: issuedCode, newPassword: 'newpassword123' },
+    });
+    assert.equal(afterLockout.statusCode, 429);
+  } finally {
+    app.close();
+  }
+
+  // Expired reset code rejected
+  const expiredApp = createApp([], {
+    storagePath: null,
+    uploadsDir: null,
+    resetCodeTtlMs: -1,
+  });
+
+  try {
+    await invokeApp(expiredApp, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Zara', email: 'zara@example.com', password: 'password123' },
+    });
+    const forgotRes = await invokeApp(expiredApp, {
+      method: 'POST',
+      url: '/api/auth/forgot-password',
+      body: { email: 'zara@example.com' },
+    });
+    const code = JSON.parse(forgotRes.body).devCode;
+    const resetRes = await invokeApp(expiredApp, {
+      method: 'POST',
+      url: '/api/auth/reset-password',
+      body: { email: 'zara@example.com', code, newPassword: 'newpassword123' },
+    });
+    assert.equal(resetRes.statusCode, 400);
+    assert.match(JSON.parse(resetRes.body).error, /expired/i);
+  } finally {
+    expiredApp.close();
+  }
+});

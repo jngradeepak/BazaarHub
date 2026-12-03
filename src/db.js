@@ -47,6 +47,19 @@ const SCHEMA_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
+  CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);
+  CREATE INDEX IF NOT EXISTS idx_password_resets_expires ON password_resets(expires_at);
+
   CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -120,6 +133,19 @@ function rowToUser(row) {
     city: row.city,
     role: row.role,
     passwordHash: row.password_hash,
+    createdAt: row.created_at,
+  };
+}
+
+function rowToPasswordReset(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    codeHash: row.code_hash,
+    expiresAt: row.expires_at,
+    attempts: row.attempts,
+    usedAt: row.used_at,
     createdAt: row.created_at,
   };
 }
@@ -305,6 +331,9 @@ export function openDatabase(
   const updateUserProfileStmt = db.prepare(
     'UPDATE users SET name = ?, phone = ?, city = ? WHERE id = ?',
   );
+  const updateUserPasswordStmt = db.prepare(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+  );
 
   const selectListingByIdStmt = db.prepare('SELECT * FROM listings WHERE id = ?');
   const maxSortOrderStmt = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM listings');
@@ -315,7 +344,31 @@ export function openDatabase(
   );
   const selectSessionStmt = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?');
   const deleteSessionStmt = db.prepare('DELETE FROM sessions WHERE token = ?');
+  const deleteSessionsByUserStmt = db.prepare('DELETE FROM sessions WHERE user_id = ?');
   const deleteExpiredSessionsStmt = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+
+  const insertPasswordResetStmt = db.prepare(`
+    INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, used_at, created_at)
+    VALUES (?, ?, ?, 0, NULL, ?)
+  `);
+  const selectLatestActiveResetStmt = db.prepare(`
+    SELECT * FROM password_resets
+    WHERE user_id = ? AND used_at IS NULL
+    ORDER BY id DESC
+    LIMIT 1
+  `);
+  const deleteUnusedResetsByUserStmt = db.prepare(
+    'DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL',
+  );
+  const deleteExpiredResetsStmt = db.prepare(
+    'DELETE FROM password_resets WHERE expires_at <= ?',
+  );
+  const incrementResetAttemptsStmt = db.prepare(
+    'UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?',
+  );
+  const markResetUsedStmt = db.prepare(
+    'UPDATE password_resets SET used_at = ? WHERE id = ?',
+  );
 
   const listCategoriesStmt = db.prepare('SELECT * FROM categories ORDER BY id ASC');
   const selectCategoryByIdStmt = db.prepare('SELECT * FROM categories WHERE id = ?');
@@ -353,6 +406,40 @@ export function openDatabase(
     updateUserProfile(id, { name, phone, city }) {
       updateUserProfileStmt.run(name, phone, city, id);
       return this.findUserById(id);
+    },
+
+    updateUserPassword(id, passwordHash) {
+      runInTransaction(db, () => {
+        updateUserPasswordStmt.run(passwordHash, id);
+        deleteSessionsByUserStmt.run(id);
+      });
+      return this.findUserById(id);
+    },
+
+    createPasswordReset(userId, codeHash, ttlMs) {
+      const now = Date.now();
+      const expiresAt = now + ttlMs;
+      const info = runInTransaction(db, () => {
+        deleteExpiredResetsStmt.run(now);
+        deleteUnusedResetsByUserStmt.run(userId);
+        return insertPasswordResetStmt.run(userId, codeHash, expiresAt, now);
+      });
+      return {
+        id: Number(info.lastInsertRowid),
+        expiresAt,
+      };
+    },
+
+    findLatestActivePasswordReset(userId) {
+      return rowToPasswordReset(selectLatestActiveResetStmt.get(userId));
+    },
+
+    incrementPasswordResetAttempts(id) {
+      incrementResetAttemptsStmt.run(Number(id));
+    },
+
+    markPasswordResetUsed(id) {
+      markResetUsedStmt.run(Date.now(), Number(id));
     },
 
     findListings({

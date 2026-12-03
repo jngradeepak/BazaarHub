@@ -983,3 +983,36 @@ body {
   background: #fff;
   cursor: pointer;
 }
+
+.auth-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.auth-inline-row.end {
+  justify-content: flex-end;
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 700;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.link-btn:hover {
+  opacity: 0.78;
+}
+
+.auth-helper-text {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}

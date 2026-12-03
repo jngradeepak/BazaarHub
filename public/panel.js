@@ -1,5 +1,6 @@
 import {
   apiRequest,
+  createForgotPasswordController,
   createImageUploader,
   fetchCurrentUser,
   fetchMasters,
@@ -20,6 +21,10 @@ const panelTabLogin = document.getElementById('panel-tab-login');
 const panelTabRegister = document.getElementById('panel-tab-register');
 const panelLoginForm = document.getElementById('panel-login-form');
 const panelRegisterForm = document.getElementById('panel-register-form');
+const panelOpenForgotBtn = document.getElementById('panel-open-forgot-btn');
+const panelForgotRequestForm = document.getElementById('panel-forgot-request-form');
+const panelForgotResetForm = document.getElementById('panel-forgot-reset-form');
+const panelForgotResendBtn = document.getElementById('panel-forgot-resend-btn');
 const panelAuthFeedback = document.getElementById('panel-auth-feedback');
 
 const profileForm = document.getElementById('profile-form');
@@ -66,6 +71,7 @@ function showFeedback(element, message, isError = false) {
 }
 
 function setPanelAuthTab(tab) {
+  panelForgotController.hide();
   const isLogin = tab === 'login';
   panelTabLogin.classList.toggle('active', isLogin);
   panelTabRegister.classList.toggle('active', !isLogin);
@@ -84,6 +90,29 @@ function clearPanelAuthFeedback() {
   panelAuthFeedback.classList.add('hidden');
   panelAuthFeedback.classList.remove('error');
 }
+
+const panelForgotController = createForgotPasswordController({
+  requestForm: panelForgotRequestForm,
+  resetForm: panelForgotResetForm,
+  loginForm: panelLoginForm,
+  resendBtn: panelForgotResendBtn,
+  backButtons: Array.from(authGate.querySelectorAll('.panel-forgot-back-btn')),
+  onShow: () => {
+    panelTabLogin.classList.remove('active');
+    panelTabRegister.classList.remove('active');
+    panelLoginForm.classList.add('hidden');
+    panelRegisterForm.classList.add('hidden');
+  },
+  onBackToLogin: () => setPanelAuthTab('login'),
+  onResetSuccess: (email, message) => {
+    setPanelAuthTab('login');
+    panelLoginForm.elements.email.value = email;
+    panelLoginForm.elements.password.value = '';
+    showPanelAuthFeedback(message);
+  },
+  showFeedback: showPanelAuthFeedback,
+  clearFeedback: clearPanelAuthFeedback,
+});
 
 function renderAuthState() {
   const isLoggedIn = Boolean(currentUser);
@@ -245,6 +274,10 @@ panelTabLogin.addEventListener('click', () => {
 panelTabRegister.addEventListener('click', () => {
   clearPanelAuthFeedback();
   setPanelAuthTab('register');
+});
+
+panelOpenForgotBtn.addEventListener('click', () => {
+  panelForgotController.open();
 });
 
 panelRegisterForm.addEventListener('submit', async (event) => {

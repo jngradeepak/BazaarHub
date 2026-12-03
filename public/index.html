@@ -106,6 +106,9 @@
           Password
           <input name="password" type="password" required minlength="6" />
         </label>
+        <div class="auth-inline-row end">
+          <button type="button" id="open-forgot-btn" class="link-btn">Forgot Password?</button>
+        </div>
         <button type="submit" class="btn-primary">Login</button>
       </form>
 
@@ -138,6 +141,47 @@
           <input name="password" type="password" required minlength="6" />
         </label>
         <button type="submit" class="btn-primary">Create Account</button>
+      </form>
+
+      <form id="forgot-request-form" class="form-grid hidden">
+        <p class="auth-helper-text">
+          Enter your registered email address to receive a 6-digit password reset code.
+        </p>
+        <label>
+          Registered Email
+          <input name="email" type="email" required />
+        </label>
+        <button type="submit" class="btn-primary">Send Reset Code</button>
+        <div class="auth-inline-row end">
+          <button type="button" class="link-btn forgot-back-btn">Back to Login</button>
+        </div>
+      </form>
+
+      <form id="forgot-reset-form" class="form-grid hidden">
+        <p class="auth-helper-text">
+          Enter the 6-digit verification code and choose a new password.
+        </p>
+        <label>
+          Email
+          <input name="email" type="email" required readonly />
+        </label>
+        <label>
+          6-Digit Verification Code
+          <input name="code" type="text" inputmode="numeric" maxlength="6" required placeholder="e.g. 123456" />
+        </label>
+        <label>
+          New Password (min 6 characters)
+          <input name="newPassword" type="password" required minlength="6" />
+        </label>
+        <label>
+          Confirm New Password
+          <input name="confirmPassword" type="password" required minlength="6" />
+        </label>
+        <button type="submit" class="btn-primary">Reset Password</button>
+        <div class="auth-inline-row">
+          <button type="button" id="forgot-resend-btn" class="link-btn">Resend Code</button>
+          <button type="button" class="link-btn forgot-back-btn">Back to Login</button>
+        </div>
       </form>
 
       <p id="auth-feedback" class="feedback-msg hidden"></p>

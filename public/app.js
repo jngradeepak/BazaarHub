@@ -1,5 +1,6 @@
 import {
   apiRequest,
+  createForgotPasswordController,
   createImageUploader,
   fetchCurrentUser,
   fetchMasters,
@@ -34,6 +35,10 @@ const tabLogin = document.getElementById('tab-login');
 const tabRegister = document.getElementById('tab-register');
 const loginForm = document.getElementById('login-form');
 const registerForm = document.getElementById('register-form');
+const openForgotBtn = document.getElementById('open-forgot-btn');
+const forgotRequestForm = document.getElementById('forgot-request-form');
+const forgotResetForm = document.getElementById('forgot-reset-form');
+const forgotResendBtn = document.getElementById('forgot-resend-btn');
 
 const sellModal = document.getElementById('sell-modal');
 const sellForm = document.getElementById('sell-form');
@@ -76,6 +81,7 @@ function renderAuthNav() {
 }
 
 function setAuthTab(tab) {
+  forgotController.hide();
   const isLogin = tab === 'login';
   tabLogin.classList.toggle('active', isLogin);
   tabRegister.classList.toggle('active', !isLogin);
@@ -95,6 +101,30 @@ function clearAuthFeedback() {
   authFeedback.classList.add('hidden');
   authFeedback.classList.remove('error');
 }
+
+const forgotController = createForgotPasswordController({
+  requestForm: forgotRequestForm,
+  resetForm: forgotResetForm,
+  loginForm,
+  resendBtn: forgotResendBtn,
+  backButtons: Array.from(authModal.querySelectorAll('.forgot-back-btn')),
+  onShow: () => {
+    tabLogin.classList.remove('active');
+    tabRegister.classList.remove('active');
+    loginForm.classList.add('hidden');
+    registerForm.classList.add('hidden');
+    authModalTitle.textContent = 'Reset Password';
+  },
+  onBackToLogin: () => setAuthTab('login'),
+  onResetSuccess: (email, message) => {
+    setAuthTab('login');
+    loginForm.elements.email.value = email;
+    loginForm.elements.password.value = '';
+    showAuthFeedback(message);
+  },
+  showFeedback: showAuthFeedback,
+  clearFeedback: clearAuthFeedback,
+});
 
 function openAuthModal({ tab = 'login', notice = '' } = {}) {
   clearAuthFeedback();
@@ -312,6 +342,9 @@ tabLogin.addEventListener('click', () => {
 tabRegister.addEventListener('click', () => {
   clearAuthFeedback();
   setAuthTab('register');
+});
+openForgotBtn.addEventListener('click', () => {
+  forgotController.open();
 });
 
 logoutBtn.addEventListener('click', async () => {

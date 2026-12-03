@@ -6,12 +6,20 @@ import {
   buildClearSessionCookie,
   buildSessionCookie,
   createSessionStore,
+  generateResetCode,
   hashPassword,
+  hashResetCode,
+  isValidEmail,
+  MAX_RESET_ATTEMPTS,
+  normalizeEmail,
   parseCookies,
+  RESET_CODE_TTL_MS,
   sanitizeUser,
   SESSION_COOKIE_NAME,
+  validatePassword,
   validateRegistration,
   verifyPassword,
+  verifyResetCode,
 } from './auth.js';
 import { openDatabase } from './db.js';
 import { getCategoryColor } from './listings.js';
@@ -211,8 +219,15 @@ export function createApp(
     uploadsDir,
     seedUsers = [],
     superadmin = {},
+    onPasswordResetCode = null,
+    exposeResetCode,
+    resetCodeTtlMs = RESET_CODE_TTL_MS,
   } = {},
 ) {
+  const shouldExposeResetCode =
+    exposeResetCode !== undefined
+      ? Boolean(exposeResetCode)
+      : process.env.NODE_ENV !== 'production' && typeof onPasswordResetCode !== 'function';
   const resolvedDbPath =
     dbPath !== undefined
       ? dbPath || ':memory:'
@@ -368,6 +383,133 @@ export function createApp(
       const token = extractSessionToken(req);
       sessionStore.destroy(token);
       sendJson(res, 200, { ok: true }, { 'Set-Cookie': buildClearSessionCookie() });
+      return;
+    }
+
+    if (url.pathname === '/api/auth/forgot-password' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const email = normalizeEmail(body.email);
+        if (!isValidEmail(email)) {
+          sendJson(res, 400, { error: 'A valid email address is required.' });
+          return;
+        }
+
+        if (email === superadminAccount.email) {
+          sendJson(res, 400, {
+            error: 'Superadmin password must be updated via server environment configuration.',
+          });
+          return;
+        }
+
+        const genericMessage =
+          'If an account with that email exists, a 6-digit verification code has been generated.';
+        const user = dbStore.findUserByEmail(email);
+        if (!user) {
+          sendJson(res, 200, { ok: true, message: genericMessage });
+          return;
+        }
+
+        const code = generateResetCode();
+        const codeHash = hashResetCode(code);
+        const { expiresAt } = dbStore.createPasswordReset(user.id, codeHash, resetCodeTtlMs);
+
+        if (typeof onPasswordResetCode === 'function') {
+          await onPasswordResetCode({ user: sanitizeUser(user), code, expiresAt });
+        }
+
+        const payload = {
+          ok: true,
+          message: shouldExposeResetCode
+            ? 'Verification code generated for local testing.'
+            : genericMessage,
+          expiresInMinutes: Math.max(1, Math.round(resetCodeTtlMs / 60000)),
+        };
+        if (shouldExposeResetCode) {
+          payload.devCode = code;
+        }
+
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, err.status || 400, {
+          error: err.status === 413 ? err.message : 'Invalid JSON payload.',
+        });
+      }
+      return;
+    }
+
+    if (url.pathname === '/api/auth/reset-password' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const email = normalizeEmail(body.email);
+        const code = String(body.code || '').trim();
+        const newPassword = String(body.newPassword ?? body.password ?? '');
+
+        if (!isValidEmail(email)) {
+          sendJson(res, 400, { error: 'A valid email address is required.' });
+          return;
+        }
+        if (!code) {
+          sendJson(res, 400, { error: 'Verification code is required.' });
+          return;
+        }
+        const passwordError = validatePassword(newPassword);
+        if (passwordError) {
+          sendJson(res, 400, { error: passwordError });
+          return;
+        }
+        if (email === superadminAccount.email) {
+          sendJson(res, 400, {
+            error: 'Superadmin password must be updated via server environment configuration.',
+          });
+          return;
+        }
+
+        const user = dbStore.findUserByEmail(email);
+        const resetEntry = user ? dbStore.findLatestActivePasswordReset(user.id) : null;
+        if (!user || !resetEntry) {
+          sendJson(res, 400, { error: 'Invalid or expired verification code.' });
+          return;
+        }
+
+        if (Date.now() > resetEntry.expiresAt) {
+          dbStore.markPasswordResetUsed(resetEntry.id);
+          sendJson(res, 400, {
+            error: 'Verification code has expired. Please request a new code.',
+          });
+          return;
+        }
+
+        if (resetEntry.attempts >= MAX_RESET_ATTEMPTS) {
+          sendJson(res, 429, {
+            error: 'Too many invalid attempts. Please request a new verification code.',
+          });
+          return;
+        }
+
+        if (!verifyResetCode(code, resetEntry.codeHash)) {
+          dbStore.incrementPasswordResetAttempts(resetEntry.id);
+          if (resetEntry.attempts + 1 >= MAX_RESET_ATTEMPTS) {
+            sendJson(res, 429, {
+              error: 'Too many invalid attempts. Please request a new verification code.',
+            });
+          } else {
+            sendJson(res, 400, { error: 'Invalid verification code.' });
+          }
+          return;
+        }
+
+        dbStore.markPasswordResetUsed(resetEntry.id);
+        dbStore.updateUserPassword(user.id, hashPassword(newPassword));
+        sendJson(res, 200, {
+          ok: true,
+          message: 'Password reset successful! Please log in with your new password.',
+        });
+      } catch (err) {
+        sendJson(res, err.status || 400, {
+          error: err.status === 413 ? err.message : 'Invalid JSON payload.',
+        });
+      }
       return;
     }
 

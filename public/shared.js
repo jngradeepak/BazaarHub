@@ -70,6 +70,134 @@ export async function logoutUser() {
   await apiRequest('/api/auth/logout', { method: 'POST' });
 }
 
+export async function requestPasswordReset(email) {
+  return apiRequest('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(payload) {
+  return apiRequest('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createForgotPasswordController({
+  requestForm,
+  resetForm,
+  loginForm,
+  resendBtn,
+  backButtons = [],
+  onShow,
+  onBackToLogin,
+  onResetSuccess,
+  showFeedback,
+  clearFeedback,
+}) {
+  function hide() {
+    requestForm.classList.add('hidden');
+    resetForm.classList.add('hidden');
+  }
+
+  function open(prefillEmail = '') {
+    clearFeedback();
+    requestForm.reset();
+    resetForm.reset();
+    requestForm.classList.remove('hidden');
+    resetForm.classList.add('hidden');
+
+    const fallbackEmail = String(prefillEmail || loginForm?.elements?.email?.value || '').trim();
+    if (fallbackEmail) {
+      requestForm.elements.email.value = fallbackEmail;
+    }
+    onShow?.();
+  }
+
+  async function sendCode(email) {
+    clearFeedback();
+    const data = await requestPasswordReset(email);
+    requestForm.classList.add('hidden');
+    resetForm.classList.remove('hidden');
+    resetForm.elements.email.value = email;
+    resetForm.elements.code.value = '';
+
+    if (data.devCode) {
+      showFeedback(
+        `Verification code (local preview): ${data.devCode}. Valid for ${data.expiresInMinutes || 15} minutes.`,
+      );
+    } else {
+      showFeedback(
+        data.message || 'If an account with that email exists, a 6-digit verification code has been sent.',
+      );
+    }
+  }
+
+  requestForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const email = String(new FormData(requestForm).get('email') || '').trim();
+    try {
+      await sendCode(email);
+    } catch (err) {
+      showFeedback(err.message, true);
+    }
+  });
+
+  if (resendBtn) {
+    resendBtn.addEventListener('click', async () => {
+      const email = String(resetForm.elements.email.value || '').trim();
+      if (!email) {
+        open();
+        return;
+      }
+      try {
+        await sendCode(email);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+  }
+
+  resetForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    clearFeedback();
+    const formData = new FormData(resetForm);
+    const email = String(formData.get('email') || '').trim();
+    const code = String(formData.get('code') || '').trim();
+    const newPassword = String(formData.get('newPassword') || '');
+    const confirmPassword = String(formData.get('confirmPassword') || '');
+
+    if (newPassword !== confirmPassword) {
+      showFeedback('New password and confirmation do not match.', true);
+      return;
+    }
+
+    try {
+      const data = await resetPassword({ email, code, newPassword });
+      requestForm.reset();
+      resetForm.reset();
+      hide();
+      onResetSuccess?.(
+        email,
+        data.message || 'Password reset successful! Please log in with your new password.',
+      );
+    } catch (err) {
+      showFeedback(err.message, true);
+    }
+  });
+
+  for (const btn of backButtons) {
+    btn.addEventListener('click', () => {
+      clearFeedback();
+      hide();
+      onBackToLogin?.();
+    });
+  }
+
+  return { open, hide };
+}
+
 export async function updateProfile(payload) {
   const data = await apiRequest('/api/auth/profile', {
     method: 'PATCH',

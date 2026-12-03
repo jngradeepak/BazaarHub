@@ -2,7 +2,12 @@ import http from 'node:http';
 import { createApp } from './app.js';
 
 const PORT = Number(process.env.PORT) || 3000;
-const app = createApp();
+const app = createApp([], {
+  exposeResetCode: process.env.NODE_ENV !== 'production',
+  onPasswordResetCode: ({ user, code }) => {
+    console.log(`[Password Reset] ${user.email} -> verification code: ${code}`);
+  },
+});
 const server = http.createServer(app);
 
 function shutdown() {
