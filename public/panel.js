@@ -2,9 +2,11 @@ import {
   apiRequest,
   createImageUploader,
   fetchCurrentUser,
+  fetchMasters,
   formatPrice,
   loginUser,
   logoutUser,
+  populateSelectOptions,
   registerUser,
   updateProfile,
 } from './shared.js';
@@ -363,8 +365,24 @@ editForm.addEventListener('submit', async (event) => {
 document.getElementById('close-edit-modal').addEventListener('click', () => editModal.close());
 document.getElementById('cancel-edit-modal').addEventListener('click', () => editModal.close());
 
+function renderMasterOptions({ categories, cities }) {
+  populateSelectOptions(panelRegisterForm.elements.city, cities);
+  populateSelectOptions(profileCitySelect, cities, {
+    selectedValue: currentUser?.city || profileCitySelect.value,
+  });
+  populateSelectOptions(createAdForm.elements.category, categories);
+  populateSelectOptions(editForm.elements.category, categories);
+}
+
 async function init() {
-  currentUser = await fetchCurrentUser();
+  const [user, masters] = await Promise.all([
+    fetchCurrentUser(),
+    fetchMasters().catch(() => null),
+  ]);
+  currentUser = user;
+  if (masters) {
+    renderMasterOptions(masters);
+  }
   renderAuthState();
   if (currentUser) {
     await fetchMyListings();

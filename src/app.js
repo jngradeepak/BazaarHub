@@ -430,6 +430,180 @@ export function createApp(
       return;
     }
 
+    if (url.pathname === '/api/masters' && req.method === 'GET') {
+      sendJson(res, 200, {
+        categories: dbStore.listCategories(),
+        cities: dbStore.listCities(),
+      });
+      return;
+    }
+
+    if (url.pathname === '/api/admin/categories') {
+      const admin = requireSuperadmin(req, res);
+      if (!admin) return;
+
+      if (req.method === 'GET') {
+        sendJson(res, 200, { categories: dbStore.listCategories() });
+        return;
+      }
+
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req);
+          const name = String(body.name || '').trim();
+          if (!name) {
+            sendJson(res, 400, { error: 'Category name is required.' });
+            return;
+          }
+          const rawColor = body.color !== undefined ? String(body.color).trim() : '#e2e8f0';
+          if (rawColor && !/^#[0-9a-fA-F]{6}$/.test(rawColor)) {
+            sendJson(res, 400, { error: 'Color must be a 6-digit hex code (e.g. #e0f2fe).' });
+            return;
+          }
+          if (dbStore.findCategoryByName(name)) {
+            sendJson(res, 409, { error: 'Category already exists.' });
+            return;
+          }
+
+          const category = dbStore.createCategory({
+            name,
+            color: rawColor || '#e2e8f0',
+          });
+          sendJson(res, 201, { category });
+        } catch (err) {
+          sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
+        }
+        return;
+      }
+    }
+
+    const adminCategoryMatch = url.pathname.match(/^\/api\/admin\/categories\/(\d+)$/);
+    if (adminCategoryMatch) {
+      const admin = requireSuperadmin(req, res);
+      if (!admin) return;
+
+      const categoryId = Number(adminCategoryMatch[1]);
+      const existing = dbStore.findCategoryById(categoryId);
+      if (!existing) {
+        sendJson(res, 404, { error: 'Category not found.' });
+        return;
+      }
+
+      if (req.method === 'PATCH') {
+        try {
+          const body = await readJsonBody(req);
+          const updates = {};
+
+          if (body.name !== undefined) {
+            const name = String(body.name || '').trim();
+            if (!name) {
+              sendJson(res, 400, { error: 'Category name is required.' });
+              return;
+            }
+            const conflict = dbStore.findCategoryByName(name);
+            if (conflict && conflict.id !== categoryId) {
+              sendJson(res, 409, { error: 'Another category with this name already exists.' });
+              return;
+            }
+            updates.name = name;
+          }
+
+          if (body.color !== undefined) {
+            const color = String(body.color || '').trim();
+            if (!/^#[0-9a-fA-F]{6}$/.test(color)) {
+              sendJson(res, 400, { error: 'Color must be a 6-digit hex code (e.g. #e0f2fe).' });
+              return;
+            }
+            updates.color = color;
+          }
+
+          const category = dbStore.updateCategory(categoryId, updates);
+          sendJson(res, 200, { category });
+        } catch (err) {
+          sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
+        }
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        const deleted = dbStore.deleteCategory(categoryId);
+        sendJson(res, 200, { deleted });
+        return;
+      }
+    }
+
+    if (url.pathname === '/api/admin/cities') {
+      const admin = requireSuperadmin(req, res);
+      if (!admin) return;
+
+      if (req.method === 'GET') {
+        sendJson(res, 200, { cities: dbStore.listCities() });
+        return;
+      }
+
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req);
+          const name = String(body.name || '').trim();
+          if (!name) {
+            sendJson(res, 400, { error: 'City name is required.' });
+            return;
+          }
+          if (dbStore.findCityByName(name)) {
+            sendJson(res, 409, { error: 'City already exists.' });
+            return;
+          }
+
+          const city = dbStore.createCity({ name });
+          sendJson(res, 201, { city });
+        } catch (err) {
+          sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
+        }
+        return;
+      }
+    }
+
+    const adminCityMatch = url.pathname.match(/^\/api\/admin\/cities\/(\d+)$/);
+    if (adminCityMatch) {
+      const admin = requireSuperadmin(req, res);
+      if (!admin) return;
+
+      const cityId = Number(adminCityMatch[1]);
+      const existing = dbStore.findCityById(cityId);
+      if (!existing) {
+        sendJson(res, 404, { error: 'City not found.' });
+        return;
+      }
+
+      if (req.method === 'PATCH') {
+        try {
+          const body = await readJsonBody(req);
+          const name = String(body.name || '').trim();
+          if (!name) {
+            sendJson(res, 400, { error: 'City name is required.' });
+            return;
+          }
+          const conflict = dbStore.findCityByName(name);
+          if (conflict && conflict.id !== cityId) {
+            sendJson(res, 409, { error: 'Another city with this name already exists.' });
+            return;
+          }
+
+          const city = dbStore.updateCity(cityId, { name });
+          sendJson(res, 200, { city });
+        } catch (err) {
+          sendJson(res, err.status || 400, { error: err.status === 413 ? err.message : 'Invalid JSON payload.' });
+        }
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        const deleted = dbStore.deleteCity(cityId);
+        sendJson(res, 200, { deleted });
+        return;
+      }
+    }
+
     if (url.pathname === '/api/listings' && req.method === 'GET') {
       const mine = url.searchParams.get('mine') === '1';
       let ownerFilter = url.searchParams.get('ownerId') || '';
@@ -522,6 +696,12 @@ export function createApp(
           sendJson(res, 400, { error });
           return;
         }
+        if (updates.category) {
+          const masterCat = dbStore.findCategoryByName(updates.category);
+          if (masterCat?.color) {
+            updates.color = masterCat.color;
+          }
+        }
 
         const { error: imgError, images } = await processListingImages(
           body.images === undefined ? [] : body.images,
@@ -579,6 +759,12 @@ export function createApp(
           if (error) {
             sendJson(res, 400, { error });
             return;
+          }
+          if (updates.category) {
+            const masterCat = dbStore.findCategoryByName(updates.category);
+            if (masterCat?.color) {
+              updates.color = masterCat.color;
+            }
           }
 
           const { error: imgError, images } = await processListingImages(

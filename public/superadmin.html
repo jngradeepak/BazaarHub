@@ -56,37 +56,97 @@
     </section>
 
     <div id="admin-dashboard" class="hidden" style="display: flex; flex-direction: column; gap: 20px;">
-      <section class="stats-row admin-stats-row" aria-label="Moderation statistics">
-        <div class="stat-box">
-          <span id="admin-stat-pending" class="stat-value">0</span>
-          <span class="stat-label">Pending Approval</span>
-        </div>
-        <div class="stat-box">
-          <span id="admin-stat-approved" class="stat-value">0</span>
-          <span class="stat-label">Approved (Live)</span>
-        </div>
-        <div class="stat-box">
-          <span id="admin-stat-rejected" class="stat-value">0</span>
-          <span class="stat-label">Rejected</span>
-        </div>
-        <div class="stat-box">
-          <span id="admin-stat-total" class="stat-value">0</span>
-          <span class="stat-label">Total Posts</span>
-        </div>
-      </section>
-
-      <div class="section-header" style="flex-wrap: wrap; gap: 12px;">
-        <div class="admin-tabs" id="admin-filter-tabs" role="tablist">
-          <button type="button" class="cat-chip active" data-approval="pending">Pending</button>
-          <button type="button" class="cat-chip" data-approval="approved">Approved</button>
-          <button type="button" class="cat-chip" data-approval="rejected">Rejected</button>
-          <button type="button" class="cat-chip" data-approval="all">All Posts</button>
-        </div>
-        <span id="admin-ads-count" class="results-count">0 posts</span>
+      <div class="admin-section-tabs" id="admin-section-tabs" role="tablist">
+        <button type="button" class="auth-tab active" data-section="posts">Moderate Posts</button>
+        <button type="button" class="auth-tab" data-section="categories">Category Master</button>
+        <button type="button" class="auth-tab" data-section="cities">City Master</button>
       </div>
 
-      <div id="admin-ads-list" class="my-ads-list"></div>
-      <p id="admin-ads-empty" class="empty-state hidden">No posts found in this filter.</p>
+      <section id="admin-section-posts" style="display: flex; flex-direction: column; gap: 20px;">
+        <section class="stats-row admin-stats-row" aria-label="Moderation statistics">
+          <div class="stat-box">
+            <span id="admin-stat-pending" class="stat-value">0</span>
+            <span class="stat-label">Pending Approval</span>
+          </div>
+          <div class="stat-box">
+            <span id="admin-stat-approved" class="stat-value">0</span>
+            <span class="stat-label">Approved (Live)</span>
+          </div>
+          <div class="stat-box">
+            <span id="admin-stat-rejected" class="stat-value">0</span>
+            <span class="stat-label">Rejected</span>
+          </div>
+          <div class="stat-box">
+            <span id="admin-stat-total" class="stat-value">0</span>
+            <span class="stat-label">Total Posts</span>
+          </div>
+        </section>
+
+        <div class="section-header" style="flex-wrap: wrap; gap: 12px;">
+          <div class="admin-tabs" id="admin-filter-tabs" role="tablist">
+            <button type="button" class="cat-chip active" data-approval="pending">Pending</button>
+            <button type="button" class="cat-chip" data-approval="approved">Approved</button>
+            <button type="button" class="cat-chip" data-approval="rejected">Rejected</button>
+            <button type="button" class="cat-chip" data-approval="all">All Posts</button>
+          </div>
+          <span id="admin-ads-count" class="results-count">0 posts</span>
+        </div>
+
+        <div id="admin-ads-list" class="my-ads-list"></div>
+        <p id="admin-ads-empty" class="empty-state hidden">No posts found in this filter.</p>
+      </section>
+
+      <section id="admin-section-categories" class="hidden" style="display: flex; flex-direction: column; gap: 18px;">
+        <div class="panel-card">
+          <h2 style="margin: 0 0 6px; font-size: 1.15rem;">Category Master</h2>
+          <p class="profile-sub" style="margin-bottom: 14px;">
+            Manage marketplace categories shown in website filters and post creation forms.
+          </p>
+          <form id="category-create-form" class="master-add-form">
+            <label style="flex: 1; min-width: 200px;">
+              Category Name
+              <input name="name" type="text" required placeholder="e.g. Books, Jobs, Services" />
+            </label>
+            <label style="width: 110px;">
+              Badge Color
+              <input name="color" type="color" value="#e0f2fe" />
+            </label>
+            <button type="submit" class="btn-primary">Add Category</button>
+          </form>
+          <p id="category-feedback" class="feedback-msg hidden" style="margin-top: 10px;"></p>
+        </div>
+
+        <div class="section-header">
+          <h3 style="margin: 0;">All Categories</h3>
+          <span id="admin-categories-count" class="results-count">0 categories</span>
+        </div>
+        <div id="admin-categories-list" class="my-ads-list"></div>
+        <p id="admin-categories-empty" class="empty-state hidden">No categories found. Add one above.</p>
+      </section>
+
+      <section id="admin-section-cities" class="hidden" style="display: flex; flex-direction: column; gap: 18px;">
+        <div class="panel-card">
+          <h2 style="margin: 0 0 6px; font-size: 1.15rem;">City Master</h2>
+          <p class="profile-sub" style="margin-bottom: 14px;">
+            Manage cities shown in the search location dropdown, registration, and user profile.
+          </p>
+          <form id="city-create-form" class="master-add-form">
+            <label style="flex: 1; min-width: 220px;">
+              City Name
+              <input name="name" type="text" required placeholder="e.g. Jaipur, Ahmedabad, Kolkata" />
+            </label>
+            <button type="submit" class="btn-primary">Add City</button>
+          </form>
+          <p id="city-feedback" class="feedback-msg hidden" style="margin-top: 10px;"></p>
+        </div>
+
+        <div class="section-header">
+          <h3 style="margin: 0;">All Cities</h3>
+          <span id="admin-cities-count" class="results-count">0 cities</span>
+        </div>
+        <div id="admin-cities-list" class="my-ads-list"></div>
+        <p id="admin-cities-empty" class="empty-state hidden">No cities found. Add one above.</p>
+      </section>
     </div>
   </main>
 

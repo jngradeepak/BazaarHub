@@ -46,7 +46,55 @@ const SCHEMA_SQL = `
   );
 
   CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT NOT NULL DEFAULT '#e2e8f0',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS cities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created_at TEXT NOT NULL
+  );
 `;
+
+const DEFAULT_CATEGORIES = [
+  { name: 'Mobiles', color: '#e0f2fe' },
+  { name: 'Vehicles', color: '#fef3c7' },
+  { name: 'Property', color: '#f3e8ff' },
+  { name: 'Electronics', color: '#ede9fe' },
+  { name: 'Furniture', color: '#dcfce7' },
+  { name: 'Bikes', color: '#fee2e2' },
+];
+
+const DEFAULT_CITIES = ['Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad', 'Pune', 'Chennai'];
+
+function rowToCategory(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    color: row.color,
+    createdAt: row.created_at,
+  };
+}
+
+function rowToCity(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at,
+  };
+}
 
 function readLegacyJsonArray(filePath) {
   if (!filePath) return [];
@@ -151,9 +199,18 @@ export function openDatabase(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const isLegacyMigrated = Boolean(
+    db.prepare("SELECT 1 FROM meta WHERE key = 'legacy_migrated'").get(),
+  );
+
   const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
   if (userCount === 0) {
-    const initialUsers = seedUsers.length > 0 ? seedUsers : readLegacyJsonArray(legacyUsersPath);
+    const initialUsers =
+      seedUsers.length > 0
+        ? seedUsers
+        : isLegacyMigrated
+          ? []
+          : readLegacyJsonArray(legacyUsersPath);
     if (initialUsers.length > 0) {
       runInTransaction(db, () => {
         for (const u of initialUsers) {
@@ -175,7 +232,11 @@ export function openDatabase(
   const listingCount = db.prepare('SELECT COUNT(*) AS count FROM listings').get().count;
   if (listingCount === 0) {
     const initialItems =
-      seedListings.length > 0 ? seedListings : readLegacyJsonArray(legacyListingsPath);
+      seedListings.length > 0
+        ? seedListings
+        : isLegacyMigrated
+          ? []
+          : readLegacyJsonArray(legacyListingsPath);
     if (initialItems.length > 0) {
       runInTransaction(db, () => {
         initialItems.forEach((item, index) => {
@@ -205,6 +266,40 @@ export function openDatabase(
     }
   }
 
+  if (!isLegacyMigrated && (legacyUsersPath || legacyListingsPath)) {
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_migrated', '1')").run();
+  }
+
+  const areMastersSeeded = Boolean(
+    db.prepare("SELECT 1 FROM meta WHERE key = 'masters_seeded'").get(),
+  );
+  if (!areMastersSeeded) {
+    const nowIso = new Date().toISOString();
+    const catCount = db.prepare('SELECT COUNT(*) AS count FROM categories').get().count;
+    if (catCount === 0) {
+      const insertCat = db.prepare(
+        'INSERT INTO categories (name, color, created_at) VALUES (?, ?, ?)',
+      );
+      runInTransaction(db, () => {
+        for (const cat of DEFAULT_CATEGORIES) {
+          insertCat.run(cat.name, cat.color, nowIso);
+        }
+      });
+    }
+
+    const cityCount = db.prepare('SELECT COUNT(*) AS count FROM cities').get().count;
+    if (cityCount === 0) {
+      const insertCity = db.prepare('INSERT INTO cities (name, created_at) VALUES (?, ?)');
+      runInTransaction(db, () => {
+        for (const cityName of DEFAULT_CITIES) {
+          insertCity.run(cityName, nowIso);
+        }
+      });
+    }
+
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('masters_seeded', '1')").run();
+  }
+
   const selectUserByIdStmt = db.prepare('SELECT * FROM users WHERE id = ?');
   const selectUserByEmailStmt = db.prepare('SELECT * FROM users WHERE email = ?');
   const updateUserProfileStmt = db.prepare(
@@ -221,6 +316,22 @@ export function openDatabase(
   const selectSessionStmt = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?');
   const deleteSessionStmt = db.prepare('DELETE FROM sessions WHERE token = ?');
   const deleteExpiredSessionsStmt = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+
+  const listCategoriesStmt = db.prepare('SELECT * FROM categories ORDER BY id ASC');
+  const selectCategoryByIdStmt = db.prepare('SELECT * FROM categories WHERE id = ?');
+  const selectCategoryByNameStmt = db.prepare('SELECT * FROM categories WHERE name = ?');
+  const insertCategoryStmt = db.prepare(
+    'INSERT INTO categories (name, color, created_at) VALUES (?, ?, ?)',
+  );
+  const updateCategoryStmt = db.prepare('UPDATE categories SET name = ?, color = ? WHERE id = ?');
+  const deleteCategoryStmt = db.prepare('DELETE FROM categories WHERE id = ?');
+
+  const listCitiesStmt = db.prepare('SELECT * FROM cities ORDER BY id ASC');
+  const selectCityByIdStmt = db.prepare('SELECT * FROM cities WHERE id = ?');
+  const selectCityByNameStmt = db.prepare('SELECT * FROM cities WHERE name = ?');
+  const insertCityStmt = db.prepare('INSERT INTO cities (name, created_at) VALUES (?, ?)');
+  const updateCityStmt = db.prepare('UPDATE cities SET name = ? WHERE id = ?');
+  const deleteCityStmt = db.prepare('DELETE FROM cities WHERE id = ?');
 
   return {
     db,
@@ -394,6 +505,84 @@ export function openDatabase(
       if (token) {
         deleteSessionStmt.run(token);
       }
+    },
+
+    listCategories() {
+      return listCategoriesStmt.all().map(rowToCategory);
+    },
+
+    findCategoryById(id) {
+      return rowToCategory(selectCategoryByIdStmt.get(Number(id)));
+    },
+
+    findCategoryByName(name) {
+      return rowToCategory(selectCategoryByNameStmt.get(String(name || '').trim()));
+    },
+
+    createCategory({ name, color = '#e2e8f0' }) {
+      const info = insertCategoryStmt.run(
+        String(name).trim(),
+        String(color || '#e2e8f0').trim(),
+        new Date().toISOString(),
+      );
+      return this.findCategoryById(info.lastInsertRowid);
+    },
+
+    updateCategory(id, { name, color }) {
+      const existing = this.findCategoryById(id);
+      if (!existing) return null;
+      const nextName = name !== undefined ? String(name).trim() : existing.name;
+      const nextColor = color !== undefined ? String(color).trim() : existing.color;
+      runInTransaction(db, () => {
+        updateCategoryStmt.run(nextName, nextColor, Number(id));
+        if (nextName !== existing.name || nextColor !== existing.color) {
+          db.prepare('UPDATE listings SET category = ?, color = ? WHERE LOWER(category) = LOWER(?)').run(
+            nextName,
+            nextColor,
+            existing.name,
+          );
+        }
+      });
+      return this.findCategoryById(id);
+    },
+
+    deleteCategory(id) {
+      const existing = this.findCategoryById(id);
+      if (!existing) return null;
+      deleteCategoryStmt.run(Number(id));
+      return existing;
+    },
+
+    listCities() {
+      return listCitiesStmt.all().map(rowToCity);
+    },
+
+    findCityById(id) {
+      return rowToCity(selectCityByIdStmt.get(Number(id)));
+    },
+
+    findCityByName(name) {
+      return rowToCity(selectCityByNameStmt.get(String(name || '').trim()));
+    },
+
+    createCity({ name }) {
+      const info = insertCityStmt.run(String(name).trim(), new Date().toISOString());
+      return this.findCityById(info.lastInsertRowid);
+    },
+
+    updateCity(id, { name }) {
+      const existing = this.findCityById(id);
+      if (!existing) return null;
+      const nextName = String(name).trim();
+      updateCityStmt.run(nextName, Number(id));
+      return this.findCityById(id);
+    },
+
+    deleteCity(id) {
+      const existing = this.findCityById(id);
+      if (!existing) return null;
+      deleteCityStmt.run(Number(id));
+      return existing;
     },
 
     close() {

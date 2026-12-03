@@ -24,9 +24,31 @@ const adminAdsCount = document.getElementById('admin-ads-count');
 const adminAdsList = document.getElementById('admin-ads-list');
 const adminAdsEmpty = document.getElementById('admin-ads-empty');
 
+const sectionTabs = document.getElementById('admin-section-tabs');
+const sectionPosts = document.getElementById('admin-section-posts');
+const sectionCategories = document.getElementById('admin-section-categories');
+const sectionCities = document.getElementById('admin-section-cities');
+
+const categoryCreateForm = document.getElementById('category-create-form');
+const categoryFeedback = document.getElementById('category-feedback');
+const adminCategoriesCount = document.getElementById('admin-categories-count');
+const adminCategoriesList = document.getElementById('admin-categories-list');
+const adminCategoriesEmpty = document.getElementById('admin-categories-empty');
+
+const cityCreateForm = document.getElementById('city-create-form');
+const cityFeedback = document.getElementById('city-feedback');
+const adminCitiesCount = document.getElementById('admin-cities-count');
+const adminCitiesList = document.getElementById('admin-cities-list');
+const adminCitiesEmpty = document.getElementById('admin-cities-empty');
+
 let currentUser = null;
 let allListings = [];
+let allCategories = [];
+let allCities = [];
 let activeFilter = 'pending';
+let activeSection = 'posts';
+let editingCategoryId = null;
+let editingCityId = null;
 
 function renderAuthState() {
   const isSuperadmin = Boolean(currentUser && currentUser.role === 'superadmin');
@@ -46,10 +68,277 @@ function renderAuthState() {
   }
 }
 
+function showFeedback(element, message, isError = false) {
+  element.textContent = message;
+  element.classList.toggle('error', isError);
+  element.classList.remove('hidden');
+  setTimeout(() => element.classList.add('hidden'), 3500);
+}
+
+function setActiveSection(section) {
+  activeSection = section;
+  for (const btn of sectionTabs.querySelectorAll('.auth-tab')) {
+    btn.classList.toggle('active', btn.dataset.section === section);
+  }
+  sectionPosts.classList.toggle('hidden', section !== 'posts');
+  sectionCategories.classList.toggle('hidden', section !== 'categories');
+  sectionCities.classList.toggle('hidden', section !== 'cities');
+}
+
 function getApprovalLabel(approvalStatus) {
   if (approvalStatus === 'pending') return 'Pending Approval';
   if (approvalStatus === 'rejected') return 'Rejected';
   return 'Approved';
+}
+
+async function fetchAllAdminData() {
+  if (!currentUser || currentUser.role !== 'superadmin') return;
+  await Promise.all([fetchAllAdminListings(), fetchCategories(), fetchCities()]);
+}
+
+async function fetchCategories() {
+  if (!currentUser || currentUser.role !== 'superadmin') return;
+  const data = await apiRequest('/api/admin/categories');
+  allCategories = data.categories || [];
+  renderCategories();
+}
+
+async function fetchCities() {
+  if (!currentUser || currentUser.role !== 'superadmin') return;
+  const data = await apiRequest('/api/admin/cities');
+  allCities = data.cities || [];
+  renderCities();
+}
+
+function renderCategories() {
+  adminCategoriesCount.textContent = `${allCategories.length} ${allCategories.length === 1 ? 'category' : 'categories'}`;
+  adminCategoriesList.innerHTML = '';
+
+  if (allCategories.length === 0) {
+    adminCategoriesEmpty.classList.remove('hidden');
+    return;
+  }
+  adminCategoriesEmpty.classList.add('hidden');
+
+  for (const cat of allCategories) {
+    const row = document.createElement('article');
+    row.className = 'my-ad-row';
+
+    if (editingCategoryId === cat.id) {
+      const form = document.createElement('form');
+      form.className = 'master-inline-form';
+
+      const colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.name = 'color';
+      colorInput.value = cat.color || '#e2e8f0';
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.name = 'name';
+      nameInput.required = true;
+      nameInput.value = cat.name;
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'submit';
+      saveBtn.className = 'btn-approve btn-small';
+      saveBtn.textContent = 'Save';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn-secondary btn-small';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => {
+        editingCategoryId = null;
+        renderCategories();
+      });
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try {
+          await apiRequest(`/api/admin/categories/${cat.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              name: nameInput.value.trim(),
+              color: colorInput.value,
+            }),
+          });
+          editingCategoryId = null;
+          showFeedback(categoryFeedback, 'Category updated!');
+          await fetchCategories();
+          await fetchAllAdminListings();
+        } catch (err) {
+          showFeedback(categoryFeedback, err.message, true);
+        }
+      });
+
+      form.append(colorInput, nameInput, saveBtn, cancelBtn);
+      row.appendChild(form);
+      adminCategoriesList.appendChild(row);
+      continue;
+    }
+
+    const left = document.createElement('div');
+    left.className = 'my-ad-left';
+
+    const swatch = document.createElement('div');
+    swatch.className = 'master-swatch';
+    swatch.style.background = cat.color || '#e2e8f0';
+    swatch.textContent = (cat.name[0] || 'C').toUpperCase();
+
+    const info = document.createElement('div');
+    info.className = 'my-ad-info';
+
+    const title = document.createElement('h3');
+    title.className = 'my-ad-title';
+    title.textContent = cat.name;
+
+    const meta = document.createElement('p');
+    meta.className = 'my-ad-meta';
+    meta.textContent = `Badge Color: ${cat.color || '#e2e8f0'}`;
+
+    info.append(title, meta);
+    left.append(swatch, info);
+
+    const actions = document.createElement('div');
+    actions.className = 'my-ad-actions';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn-secondary btn-small';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => {
+      editingCategoryId = cat.id;
+      renderCategories();
+    });
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-danger btn-small';
+    deleteBtn.textContent = 'Delete';
+    deleteBtn.addEventListener('click', async () => {
+      try {
+        await apiRequest(`/api/admin/categories/${cat.id}`, { method: 'DELETE' });
+        showFeedback(categoryFeedback, `Deleted category "${cat.name}".`);
+        await fetchCategories();
+      } catch (err) {
+        showFeedback(categoryFeedback, err.message, true);
+      }
+    });
+
+    actions.append(editBtn, deleteBtn);
+    row.append(left, actions);
+    adminCategoriesList.appendChild(row);
+  }
+}
+
+function renderCities() {
+  adminCitiesCount.textContent = `${allCities.length} ${allCities.length === 1 ? 'city' : 'cities'}`;
+  adminCitiesList.innerHTML = '';
+
+  if (allCities.length === 0) {
+    adminCitiesEmpty.classList.remove('hidden');
+    return;
+  }
+  adminCitiesEmpty.classList.add('hidden');
+
+  for (const city of allCities) {
+    const row = document.createElement('article');
+    row.className = 'my-ad-row';
+
+    if (editingCityId === city.id) {
+      const form = document.createElement('form');
+      form.className = 'master-inline-form';
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.name = 'name';
+      nameInput.required = true;
+      nameInput.value = city.name;
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'submit';
+      saveBtn.className = 'btn-approve btn-small';
+      saveBtn.textContent = 'Save';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn-secondary btn-small';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => {
+        editingCityId = null;
+        renderCities();
+      });
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try {
+          await apiRequest(`/api/admin/cities/${city.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ name: nameInput.value.trim() }),
+          });
+          editingCityId = null;
+          showFeedback(cityFeedback, 'City updated!');
+          await fetchCities();
+        } catch (err) {
+          showFeedback(cityFeedback, err.message, true);
+        }
+      });
+
+      form.append(nameInput, saveBtn, cancelBtn);
+      row.appendChild(form);
+      adminCitiesList.appendChild(row);
+      continue;
+    }
+
+    const left = document.createElement('div');
+    left.className = 'my-ad-left';
+
+    const swatch = document.createElement('div');
+    swatch.className = 'master-swatch';
+    swatch.style.background = '#e0f2fe';
+    swatch.textContent = (city.name[0] || 'C').toUpperCase();
+
+    const info = document.createElement('div');
+    info.className = 'my-ad-info';
+
+    const title = document.createElement('h3');
+    title.className = 'my-ad-title';
+    title.textContent = city.name;
+
+    info.appendChild(title);
+    left.append(swatch, info);
+
+    const actions = document.createElement('div');
+    actions.className = 'my-ad-actions';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn-secondary btn-small';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => {
+      editingCityId = city.id;
+      renderCities();
+    });
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-danger btn-small';
+    deleteBtn.textContent = 'Delete';
+    deleteBtn.addEventListener('click', async () => {
+      try {
+        await apiRequest(`/api/admin/cities/${city.id}`, { method: 'DELETE' });
+        showFeedback(cityFeedback, `Deleted city "${city.name}".`);
+        await fetchCities();
+      } catch (err) {
+        showFeedback(cityFeedback, err.message, true);
+      }
+    });
+
+    actions.append(editBtn, deleteBtn);
+    row.append(left, actions);
+    adminCitiesList.appendChild(row);
+  }
 }
 
 async function fetchAllAdminListings() {
@@ -166,6 +455,50 @@ async function deleteListing(id) {
   await fetchAllAdminListings();
 }
 
+sectionTabs.addEventListener('click', (event) => {
+  const button = event.target.closest('.auth-tab');
+  if (!button) return;
+  setActiveSection(button.dataset.section);
+});
+
+categoryCreateForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formData = new FormData(categoryCreateForm);
+  const name = String(formData.get('name') || '').trim();
+  const color = String(formData.get('color') || '#e0f2fe');
+
+  try {
+    await apiRequest('/api/admin/categories', {
+      method: 'POST',
+      body: JSON.stringify({ name, color }),
+    });
+    categoryCreateForm.reset();
+    categoryCreateForm.elements.color.value = '#e0f2fe';
+    showFeedback(categoryFeedback, `Category "${name}" added!`);
+    await fetchCategories();
+  } catch (err) {
+    showFeedback(categoryFeedback, err.message, true);
+  }
+});
+
+cityCreateForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formData = new FormData(cityCreateForm);
+  const name = String(formData.get('name') || '').trim();
+
+  try {
+    await apiRequest('/api/admin/cities', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    cityCreateForm.reset();
+    showFeedback(cityFeedback, `City "${name}" added!`);
+    await fetchCities();
+  } catch (err) {
+    showFeedback(cityFeedback, err.message, true);
+  }
+});
+
 filterTabs.addEventListener('click', (event) => {
   const button = event.target.closest('.cat-chip');
   if (!button) return;
@@ -196,7 +529,8 @@ adminLoginForm.addEventListener('submit', async (event) => {
     currentUser = user;
     adminLoginForm.reset();
     renderAuthState();
-    await fetchAllAdminListings();
+    setActiveSection(activeSection);
+    await fetchAllAdminData();
   } catch (err) {
     adminAuthFeedback.textContent = err.message;
     adminAuthFeedback.classList.remove('hidden');
@@ -207,14 +541,17 @@ adminLogoutBtn.addEventListener('click', async () => {
   await logoutUser();
   currentUser = null;
   allListings = [];
+  allCategories = [];
+  allCities = [];
   renderAuthState();
 });
 
 async function init() {
   currentUser = await fetchCurrentUser();
   renderAuthState();
+  setActiveSection('posts');
   if (currentUser && currentUser.role === 'superadmin') {
-    await fetchAllAdminListings();
+    await fetchAllAdminData();
   }
 }
 

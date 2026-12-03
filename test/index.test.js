@@ -666,3 +666,179 @@ test('SQLite migrates legacy JSON users and listings when database is empty', as
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Superadmin can manage Category Master and City Master and public /api/masters reflects updates', async () => {
+  const app = createApp([], {
+    storagePath: null,
+    uploadsDir: null,
+    superadmin: {
+      email: 'admin@bazaarhub.com',
+      password: 'AdminSecret99',
+    },
+  });
+
+  try {
+    // Superadmin HTML includes Category Master & City Master UI
+    const adminPage = await invokeApp(app, { url: '/superadmin' });
+    assert.equal(adminPage.statusCode, 200);
+    assert.match(adminPage.body, /Category Master/);
+    assert.match(adminPage.body, /City Master/);
+
+    // Public /api/masters returns seeded defaults
+    const initialMasters = await invokeApp(app, { url: '/api/masters' });
+    assert.equal(initialMasters.statusCode, 200);
+    const initialData = JSON.parse(initialMasters.body);
+    assert.equal(initialData.categories.length, 6);
+    assert.equal(initialData.cities.length, 6);
+
+    // Unauthenticated requests to admin masters blocked
+    const unauthCat = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/categories',
+      body: { name: 'Books' },
+    });
+    assert.equal(unauthCat.statusCode, 401);
+
+    const unauthCity = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/cities',
+      body: { name: 'Jaipur' },
+    });
+    assert.equal(unauthCity.statusCode, 401);
+
+    // Regular user blocked
+    await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Aman', email: 'aman@example.com', password: 'password123' },
+    });
+    const userLogin = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'aman@example.com', password: 'password123' },
+    });
+    const userCookie = extractSessionCookie(userLogin);
+
+    const forbiddenCat = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/categories',
+      headers: { cookie: userCookie },
+      body: { name: 'Books' },
+    });
+    assert.equal(forbiddenCat.statusCode, 403);
+
+    // Superadmin logs in
+    const adminLogin = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'admin@bazaarhub.com', password: 'AdminSecret99' },
+    });
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    // Create new category
+    const createCat = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/categories',
+      headers: { cookie: adminCookie },
+      body: { name: 'Books', color: '#fde68a' },
+    });
+    assert.equal(createCat.statusCode, 201);
+    const createdCat = JSON.parse(createCat.body).category;
+    assert.equal(createdCat.name, 'Books');
+    assert.equal(createdCat.color, '#fde68a');
+
+    // Duplicate category rejected (case-insensitive)
+    const dupCat = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/categories',
+      headers: { cookie: adminCookie },
+      body: { name: 'books' },
+    });
+    assert.equal(dupCat.statusCode, 409);
+
+    // User creates listing in custom category and gets its master color
+    const postRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/listings',
+      headers: { cookie: userCookie },
+      body: {
+        title: 'Clean Code Book',
+        category: 'Books',
+        price: 500,
+        location: 'Jaipur',
+      },
+    });
+    assert.equal(postRes.statusCode, 201);
+    const createdListing = JSON.parse(postRes.body).listing;
+    assert.equal(createdListing.color, '#fde68a');
+
+    // Superadmin renames category & updates color -> existing listing updates too
+    const patchCat = await invokeApp(app, {
+      method: 'PATCH',
+      url: `/api/admin/categories/${createdCat.id}`,
+      headers: { cookie: adminCookie },
+      body: { name: 'Books & Notes', color: '#bbf7d0' },
+    });
+    assert.equal(patchCat.statusCode, 200);
+    assert.equal(JSON.parse(patchCat.body).category.name, 'Books & Notes');
+
+    const mineAfterRename = await invokeApp(app, {
+      url: '/api/listings?mine=1',
+      headers: { cookie: userCookie },
+    });
+    const myUpdatedListing = JSON.parse(mineAfterRename.body).listings[0];
+    assert.equal(myUpdatedListing.category, 'Books & Notes');
+    assert.equal(myUpdatedListing.color, '#bbf7d0');
+
+    // Create, edit, and delete City Master
+    const createCity = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/cities',
+      headers: { cookie: adminCookie },
+      body: { name: 'Jaipur' },
+    });
+    assert.equal(createCity.statusCode, 201);
+    const createdCity = JSON.parse(createCity.body).city;
+    assert.equal(createdCity.name, 'Jaipur');
+
+    const dupCity = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/admin/cities',
+      headers: { cookie: adminCookie },
+      body: { name: 'jaipur' },
+    });
+    assert.equal(dupCity.statusCode, 409);
+
+    const patchCity = await invokeApp(app, {
+      method: 'PATCH',
+      url: `/api/admin/cities/${createdCity.id}`,
+      headers: { cookie: adminCookie },
+      body: { name: 'Jaipur Pink City' },
+    });
+    assert.equal(patchCity.statusCode, 200);
+    assert.equal(JSON.parse(patchCity.body).city.name, 'Jaipur Pink City');
+
+    // Public /api/masters reflects updated category and city
+    const mastersAfter = await invokeApp(app, { url: '/api/masters' });
+    const afterData = JSON.parse(mastersAfter.body);
+    assert.ok(afterData.categories.some((c) => c.name === 'Books & Notes'));
+    assert.ok(afterData.cities.some((c) => c.name === 'Jaipur Pink City'));
+
+    // Delete category and city
+    const delCat = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/admin/categories/${createdCat.id}`,
+      headers: { cookie: adminCookie },
+    });
+    assert.equal(delCat.statusCode, 200);
+
+    const delCity = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/admin/cities/${createdCity.id}`,
+      headers: { cookie: adminCookie },
+    });
+    assert.equal(delCity.statusCode, 200);
+  } finally {
+    app.close();
+  }
+});

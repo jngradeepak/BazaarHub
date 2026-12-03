@@ -78,6 +78,49 @@ export async function updateProfile(payload) {
   return data.user;
 }
 
+export async function fetchMasters() {
+  const data = await apiRequest('/api/masters');
+  return {
+    categories: Array.isArray(data.categories) ? data.categories : [],
+    cities: Array.isArray(data.cities) ? data.cities : [],
+  };
+}
+
+export function populateSelectOptions(
+  selectEl,
+  items,
+  { emptyOptionLabel = '', selectedValue } = {},
+) {
+  if (!selectEl) return;
+  const previousValue = selectedValue !== undefined ? selectedValue : selectEl.value;
+  selectEl.innerHTML = '';
+
+  if (emptyOptionLabel) {
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = emptyOptionLabel;
+    selectEl.appendChild(emptyOpt);
+  }
+
+  const names = items.map((item) => (typeof item === 'string' ? item : item.name));
+  for (const name of names) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    selectEl.appendChild(opt);
+  }
+
+  if (previousValue && names.includes(previousValue)) {
+    selectEl.value = previousValue;
+  } else if (previousValue && !emptyOptionLabel) {
+    const fallbackOpt = document.createElement('option');
+    fallbackOpt.value = previousValue;
+    fallbackOpt.textContent = previousValue;
+    selectEl.appendChild(fallbackOpt);
+    selectEl.value = previousValue;
+  }
+}
+
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

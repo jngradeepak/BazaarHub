@@ -2,9 +2,11 @@ import {
   apiRequest,
   createImageUploader,
   fetchCurrentUser,
+  fetchMasters,
   formatPrice,
   loginUser,
   logoutUser,
+  populateSelectOptions,
   registerUser,
 } from './shared.js';
 
@@ -414,8 +416,41 @@ sellForm.addEventListener('submit', async (event) => {
   }
 });
 
+function renderMasterOptions({ categories, cities }) {
+  categoryTabs.innerHTML = '';
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = `cat-chip ${state.category === 'All' ? 'active' : ''}`;
+  allBtn.dataset.category = 'All';
+  allBtn.textContent = 'All Categories';
+  categoryTabs.appendChild(allBtn);
+
+  for (const cat of categories) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `cat-chip ${state.category === cat.name ? 'active' : ''}`;
+    btn.dataset.category = cat.name;
+    btn.textContent = cat.name;
+    categoryTabs.appendChild(btn);
+  }
+
+  populateSelectOptions(locationSelect, cities, {
+    emptyOptionLabel: 'All India',
+    selectedValue: state.location,
+  });
+  populateSelectOptions(registerForm.elements.city, cities);
+  populateSelectOptions(sellForm.elements.category, categories);
+}
+
 async function init() {
-  state.user = await fetchCurrentUser();
+  const [user, masters] = await Promise.all([
+    fetchCurrentUser(),
+    fetchMasters().catch(() => null),
+  ]);
+  state.user = user;
+  if (masters) {
+    renderMasterOptions(masters);
+  }
   renderAuthNav();
   await fetchListings();
 }
